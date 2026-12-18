@@ -1,8 +1,0 @@
-{
-  "name": "Tri-Dominion: Pixel RTS",
-  "description": "A StarCraft-inspired 3-taxon pixel-art real-time strategy game featuring Mammals, Reptiles, and Insects.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}
