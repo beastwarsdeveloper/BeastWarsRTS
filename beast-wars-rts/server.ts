@@ -265,20 +265,6 @@ function writeProfilesNow(): void {
 }
 
 
-function writeProfilesNow(): void {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const obj: Record<string, StoredProfile> = {};
-    for (const [id, prof] of profiles.entries()) {
-      obj[id] = prof;
-    }
-    const tmpFile = `${PROFILES_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(obj), 'utf8');
-    fs.renameSync(tmpFile, PROFILES_FILE);
-  } catch (err) {
-    console.error('Failed to persist profiles:', err);
-  }
-}
 
 function scheduleSaveProfiles(): void {
   if (saveProfilesTimer) return;
