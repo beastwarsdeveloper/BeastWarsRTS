@@ -145,6 +145,9 @@ interface StoredProfile {
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
+const UPSTASH_URL = process.env.UPSTASH_REDIS_REST_URL;
+const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
+const REDIS_PROFILES_KEY = 'beast_wars_profiles';
 const profiles = new Map<string, StoredProfile>();
 let saveProfilesTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -173,46 +176,94 @@ function verifySecret(secret: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function loadProfilesFromDisk(): void {
+function applyRawProfilesObject(parsed: Record<string, StoredProfile>): void {
+  const entries = Object.entries(parsed).sort(([, a], [, b]) => {
+    const eloDiff = (Number(b?.elo) || 0) - (Number(a?.elo) || 0);
+    if (eloDiff !== 0) return eloDiff;
+    return (Number(a?.updatedAt) || 0) - (Number(b?.updatedAt) || 0);
+  });
+  const seenNames = new Set<string>();
+  let deduped = false;
+  for (const [id, entry] of entries) {
+    if (!entry || typeof entry.secretHash !== 'string') continue;
+    let resolvedName = sanitizeName(entry.name, 'Commander');
+    if (seenNames.has(normalizeNameKey(resolvedName))) {
+      resolvedName = assignUniqueFallbackName(resolvedName, id);
+      deduped = true;
+    }
+    seenNames.add(normalizeNameKey(resolvedName));
+    profiles.set(id, {
+      profileId: id,
+      secretHash: entry.secretHash,
+      name: resolvedName,
+      elo: typeof entry.elo === 'number' && Number.isFinite(entry.elo) ? Math.max(0, Math.round(entry.elo)) : 0,
+      onlineWins: typeof entry.onlineWins === 'number' ? Math.max(0, Math.floor(entry.onlineWins)) : 0,
+      onlineLosses: typeof entry.onlineLosses === 'number' ? Math.max(0, Math.floor(entry.onlineLosses)) : 0,
+      onlineFactionWins: normalizeFactionRecord(entry.onlineFactionWins),
+      onlineFactionGames: normalizeFactionRecord(entry.onlineFactionGames),
+      updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
+    });
+  }
+  if (deduped) {
+    scheduleSaveProfiles();
+  }
+}
+
+async function loadProfilesFromDisk(): Promise<void> {
   try {
+    if (UPSTASH_URL && UPSTASH_TOKEN) {
+      const res = await fetch(`${UPSTASH_URL}/get/${REDIS_PROFILES_KEY}`, {
+        headers: { Authorization: `Bearer ${UPSTASH_TOKEN}` },
+      });
+      const json = (await res.json()) as { result?: string | null };
+      if (json.result) {
+        const parsed = JSON.parse(json.result) as Record<string, StoredProfile>;
+        if (parsed && typeof parsed === 'object') {
+          applyRawProfilesObject(parsed);
+          console.log(`Loaded ${profiles.size} profiles from Upstash Redis.`);
+          return;
+        }
+      }
+    }
     if (!fs.existsSync(PROFILES_FILE)) return;
     const raw = fs.readFileSync(PROFILES_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Record<string, StoredProfile>;
-    if (!parsed || typeof parsed !== 'object') return;
-    const entries = Object.entries(parsed).sort(([, a], [, b]) => {
-      const eloDiff = (Number(b?.elo) || 0) - (Number(a?.elo) || 0);
-      if (eloDiff !== 0) return eloDiff;
-      return (Number(a?.updatedAt) || 0) - (Number(b?.updatedAt) || 0);
-    });
-    const seenNames = new Set<string>();
-    let deduped = false;
-    for (const [id, entry] of entries) {
-      if (!entry || typeof entry.secretHash !== 'string') continue;
-      let resolvedName = sanitizeName(entry.name, 'Commander');
-      if (seenNames.has(normalizeNameKey(resolvedName))) {
-        resolvedName = assignUniqueFallbackName(resolvedName, id);
-        deduped = true;
-      }
-      seenNames.add(normalizeNameKey(resolvedName));
-      profiles.set(id, {
-        profileId: id,
-        secretHash: entry.secretHash,
-        name: resolvedName,
-        elo: typeof entry.elo === 'number' && Number.isFinite(entry.elo) ? Math.max(0, Math.round(entry.elo)) : 0,
-        onlineWins: typeof entry.onlineWins === 'number' ? Math.max(0, Math.floor(entry.onlineWins)) : 0,
-        onlineLosses: typeof entry.onlineLosses === 'number' ? Math.max(0, Math.floor(entry.onlineLosses)) : 0,
-        onlineFactionWins: normalizeFactionRecord(entry.onlineFactionWins),
-        onlineFactionGames: normalizeFactionRecord(entry.onlineFactionGames),
-        updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
-      });
-    }
-    if (deduped) {
-      scheduleSaveProfiles();
+    if (parsed && typeof parsed === 'object') {
+      applyRawProfilesObject(parsed);
     }
   } catch (err) {
     console.error('Failed to load profiles:', err);
   }
 }
+
+function writeProfilesNow(): void {
+  try {
+    const obj: Record<string, StoredProfile> = {};
+    for (const [id, prof] of profiles.entries()) {
+      obj[id] = prof;
+    }
+    const serialized = JSON.stringify(obj);
+
+    if (UPSTASH_URL && UPSTASH_TOKEN) {
+      fetch(`${UPSTASH_URL}/set/${REDIS_PROFILES_KEY}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${UPSTASH_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: serialized,
+      }).catch((err) => console.error('Failed to sync profiles to Upstash:', err));
+    }
+
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = `${PROFILES_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, serialized, 'utf8');
+    fs.renameSync(tmpFile, PROFILES_FILE);
+  } catch (err) {
+    console.error('Failed to persist profiles:', err);
+  }
+}
+
 
 function writeProfilesNow(): void {
   try {
@@ -1938,7 +1989,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
 }
 
 async function startServer() {
-  loadProfilesFromDisk();
+  await loadProfilesFromDisk();
   const app = express();
   app.use(express.json());
 
