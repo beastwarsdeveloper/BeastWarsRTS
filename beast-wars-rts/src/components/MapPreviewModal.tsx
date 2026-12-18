@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Eye, Map as MapIcon, X } from 'lucide-react';
 import { MAPS } from '../game/factions';
-import { createSkirmishMap, getMapTileCount, MAP_TILES } from '../game/map';
+import { createSkirmishMap, getMapTileCount, MAP_TILES, TILE_SIZE } from '../game/map';
 import { MapId, PlayerSlot } from '../game/types';
 
 interface MapPreviewModalProps {
@@ -38,31 +38,31 @@ const MAP_TACTICAL_NOTES: Record<
     difficulty: 'Tactical',
     resources: '24 berry groves',
     summary:
-      'Expansive rock labyrinth with interlocking skirmish lanes and six expansion berry groves per quadrant.',
+      'Expansive rock labyrinth lined with impassable brown briar stakes braced along cliff walls that wound ground units that brush past them.',
   },
   sunken_swamp: {
     difficulty: 'Tactical',
     resources: '24 island berry groves',
     summary:
-      'Large flooded marshland linked by reed causeways with abundant island berry bases.',
+      'Large flooded marshland linked by reed causeways with abundant island berry bases and a towering mossy swamp tree guarding the central island.',
   },
   sunlit_bowl: {
     difficulty: 'Fast',
     resources: '12 berry groves',
     summary:
-      'Compact bowl framed by a clover ring moat and four broad bridges converging on contested center berries.',
+      'Compact sunlit meadow speckled with lucky four-leaf clovers, framed by a smooth ring moat and four broad bridges converging on center berries.',
   },
   split_isle: {
     difficulty: 'Tactical',
     resources: '16 berry groves',
     summary:
-      'Four corner mainlands plus a lush central sanctuary island linked by wide side and diagonal wooden bridges.',
+      'Four corner mainlands plus a lush central sanctuary island fed by four roaring waterfalls pouring inward from the map edges.',
   },
   ruined_grove: {
     difficulty: 'Tactical',
     resources: '24 courtyard groves',
     summary:
-      'Overgrown stone ruins with ancient courtyard pockets, tranquil pools, and multiple flanking corridors.',
+      'Overgrown temple ruins centered around a towering climbable stone sanctuary with four outward staircases and shattered pillar & rock barriers you can destroy.',
   },
   crimson_quarry: {
     difficulty: 'Epic',
@@ -91,22 +91,144 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
   const cellW = w / mapTiles;
   const cellH = h / mapTiles;
 
-  ctx.fillStyle = '#4f8c46';
+  ctx.fillStyle = '#5da152';
   ctx.fillRect(0, 0, w, h);
 
+  // 1. Subtle grass turf tone
+  for (let ty = 0; ty < mapTiles; ty++) {
+    for (let tx = 0; tx < mapTiles; tx++) {
+      const tile = map.tiles[ty * mapTiles + tx];
+      if (tile === 1) {
+        ctx.fillStyle = '#4c8743';
+        ctx.fillRect(tx * cellW, ty * cellH, Math.ceil(cellW), Math.ceil(cellH));
+      }
+    }
+  }
+
+  // 2. Smooth non-squared water (rounded bends + concave peninsula fillets)
+  const isWater = (tx: number, ty: number) => {
+    if (tx < 0 || ty < 0 || tx >= mapTiles || ty >= mapTiles) return false;
+    const t = map.tiles[ty * mapTiles + tx];
+    return t === 3 || t === 4;
+  };
+  const drawWaterCell = (tx: number, ty: number, inset: number, cornerRad: number) => {
+    const hasN = isWater(tx, ty - 1);
+    const hasS = isWater(tx, ty + 1);
+    const hasW = isWater(tx - 1, ty);
+    const hasE = isWater(tx + 1, ty);
+    const x0 = tx * cellW + (hasW ? -0.35 : inset);
+    const y0 = ty * cellH + (hasN ? -0.35 : inset);
+    const x1 = (tx + 1) * cellW + (hasE ? 0.35 : -inset);
+    const y1 = (ty + 1) * cellH + (hasS ? 0.35 : -inset);
+    const rNW = !hasN && !hasW ? cornerRad : 0;
+    const rNE = !hasN && !hasE ? cornerRad : 0;
+    const rSE = !hasS && !hasE ? cornerRad : 0;
+    const rSW = !hasS && !hasW ? cornerRad : 0;
+    ctx.beginPath();
+    ctx.moveTo(x0 + rNW, y0);
+    ctx.lineTo(x1 - rNE, y0);
+    if (rNE > 0) ctx.quadraticCurveTo(x1, y0, x1, y0 + rNE);
+    ctx.lineTo(x1, y1 - rSE);
+    if (rSE > 0) ctx.quadraticCurveTo(x1, y1, x1 - rSE, y1);
+    ctx.lineTo(x0 + rSW, y1);
+    if (rSW > 0) ctx.quadraticCurveTo(x0, y1, x0, y1 - rSW);
+    ctx.lineTo(x0, y0 + rNW);
+    if (rNW > 0) ctx.quadraticCurveTo(x0, y0, x0 + rNW, y0);
+    ctx.closePath();
+    ctx.fill();
+  };
+  const drawWaterFillets = (rad: number) => {
+    for (let ty = 0; ty < mapTiles; ty++) {
+      for (let tx = 0; tx < mapTiles; tx++) {
+        if (isWater(tx, ty) || map.tiles[ty * mapTiles + tx] === 2) continue;
+        const hasN = isWater(tx, ty - 1);
+        const hasS = isWater(tx, ty + 1);
+        const hasW = isWater(tx - 1, ty);
+        const hasE = isWater(tx + 1, ty);
+        const x0 = tx * cellW;
+        const y0 = ty * cellH;
+        const x1 = (tx + 1) * cellW;
+        const y1 = (ty + 1) * cellH;
+        if (hasN && hasW) {
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x0 + rad, y0);
+          ctx.quadraticCurveTo(x0, y0, x0, y0 + rad);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (hasN && hasE) {
+          ctx.beginPath();
+          ctx.moveTo(x1, y0);
+          ctx.lineTo(x1 - rad, y0);
+          ctx.quadraticCurveTo(x1, y0, x1, y0 + rad);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (hasS && hasE) {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x1 - rad, y1);
+          ctx.quadraticCurveTo(x1, y1, x1, y1 - rad);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (hasS && hasW) {
+          ctx.beginPath();
+          ctx.moveTo(x0, y1);
+          ctx.lineTo(x0 + rad, y1);
+          ctx.quadraticCurveTo(x0, y1, x0, y1 - rad);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    }
+  };
+
+  ctx.fillStyle = '#38bdf8';
+  for (let ty = 0; ty < mapTiles; ty++) {
+    for (let tx = 0; tx < mapTiles; tx++) {
+      if (isWater(tx, ty)) drawWaterCell(tx, ty, 0, cellW * 0.48);
+    }
+  }
+  drawWaterFillets(cellW * 0.45);
+
+  ctx.fillStyle = '#2563eb';
+  for (let ty = 0; ty < mapTiles; ty++) {
+    for (let tx = 0; tx < mapTiles; tx++) {
+      if (isWater(tx, ty)) drawWaterCell(tx, ty, cellW * 0.14, cellW * 0.36);
+    }
+  }
+  drawWaterFillets(cellW * 0.28);
+
+  // 3. Bridges, Temple Terrace, Stairways & Contoured Rock Cliffs
   for (let ty = 0; ty < mapTiles; ty++) {
     for (let tx = 0; tx < mapTiles; tx++) {
       const idx = ty * mapTiles + tx;
       const tile = map.tiles[idx];
       const px = tx * cellW;
       const py = ty * cellH;
-
-      if (tile === 0) {
-        ctx.fillStyle = '#5da152';
+      if (tile === 4) {
+        ctx.fillStyle = '#92400e';
         ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
-      } else if (tile === 1) {
-        ctx.fillStyle = '#4c8743';
+        if (detailed) {
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(px + cellW * 0.1, py + cellH * 0.2, cellW * 0.8, Math.max(1, cellH * 0.28));
+        }
+      } else if (tile === 5) {
+        ctx.fillStyle = (tx + ty) % 2 === 0 ? '#8d9382' : '#7f8575';
         ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
+      } else if (tile === 6) {
+        ctx.fillStyle = '#aeb4a1';
+        ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
+        if (detailed) {
+          ctx.fillStyle = '#5c6252';
+          if (ty < 39 || ty > 44) {
+            ctx.fillRect(px, py + cellH * 0.35, Math.ceil(cellW), Math.max(1, cellH * 0.22));
+          } else {
+            ctx.fillRect(px + cellW * 0.35, py, Math.max(1, cellW * 0.22), Math.ceil(cellH));
+          }
+        }
       } else if (tile === 2) {
         ctx.fillStyle = '#485745';
         ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
@@ -119,36 +241,98 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
           }
           if (botOpen) {
             ctx.fillStyle = '#263024';
-            ctx.fillRect(
-              px,
-              py + cellH * 0.72,
-              Math.ceil(cellW),
-              Math.max(1.5, cellH * 0.28)
-            );
+            ctx.fillRect(px, py + cellH * 0.72, Math.ceil(cellW), Math.max(1.5, cellH * 0.28));
           }
-        }
-      } else if (tile === 3) {
-        ctx.fillStyle = '#2563eb';
-        ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
-        if (detailed) {
-          const nearLand =
-            (ty > 0 && map.tiles[(ty - 1) * mapTiles + tx] !== 3) ||
-            (ty < mapTiles - 1 && map.tiles[(ty + 1) * mapTiles + tx] !== 3) ||
-            (tx > 0 && map.tiles[ty * mapTiles + (tx - 1)] !== 3) ||
-            (tx < mapTiles - 1 && map.tiles[ty * mapTiles + (tx + 1)] !== 3);
-          if (nearLand) {
-            ctx.fillStyle = '#60a5fa';
-            ctx.fillRect(px + cellW * 0.12, py + cellH * 0.12, cellW * 0.76, cellH * 0.76);
-          }
-        }
-      } else if (tile === 4) {
-        ctx.fillStyle = '#92400e';
-        ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
-        if (detailed) {
-          ctx.fillStyle = '#b45309';
-          ctx.fillRect(px + cellW * 0.1, py + cellH * 0.2, cellW * 0.8, Math.max(1, cellH * 0.28));
         }
       }
+    }
+  }
+
+  if (mapId === 'ruined_grove' && detailed) {
+    ctx.strokeStyle = '#ca8a04';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(42 * cellW, 42 * cellH, cellW * 1.9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // 4. Special map props & landmarks (4-leaf clovers, swamp tree, waterfalls, destructible mossy ruins, brown stakes)
+  if (map.props) {
+    for (const p of map.props) {
+      if (p.kind === 'clover_4leaf') {
+        const cx = (p.x / TILE_SIZE) * cellW;
+        const cy = (p.y / TILE_SIZE) * cellH;
+        ctx.fillStyle = '#86efac';
+        const s = detailed ? Math.max(1.6, cellW * 0.26) : Math.max(1.1, cellW * 0.2);
+        ctx.fillRect(cx - s, cy - s * 0.35, s * 2, s * 0.7);
+        ctx.fillRect(cx - s * 0.35, cy - s, s * 0.7, s * 2);
+      } else if (p.kind === 'swamp_tree') {
+        const cx = (p.x / TILE_SIZE) * cellW;
+        const cy = (p.y / TILE_SIZE) * cellH;
+        const crownR = detailed ? cellW * 2.9 : cellW * 3.1;
+        ctx.fillStyle = '#14532d';
+        ctx.beginPath();
+        ctx.arc(cx, cy, crownR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#4d7c0f';
+        ctx.beginPath();
+        ctx.arc(cx - crownR * 0.15, cy - crownR * 0.1, crownR * 0.74, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#84cc16';
+        ctx.beginPath();
+        ctx.arc(cx - crownR * 0.2, cy - crownR * 0.2, crownR * 0.44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#5c381f';
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(2, cellW * 0.85), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  for (const wf of map.waterfalls ?? []) {
+    const cx = (wf.x / TILE_SIZE) * cellW;
+    const cy = (wf.y / TILE_SIZE) * cellH;
+    const span = (wf.width / TILE_SIZE) * cellW;
+    ctx.save();
+    ctx.translate(cx, cy);
+    const rot = wf.dir === 'w' ? 0 : wf.dir === 'n' ? Math.PI * 0.5 : wf.dir === 'e' ? Math.PI : -Math.PI * 0.5;
+    ctx.rotate(rot);
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(-cellW * 0.4, -span * 0.45, cellW * 1.15, span * 0.9);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cellW * 0.15, -span * 0.42, cellW * 0.45, span * 0.84);
+    ctx.restore();
+  }
+
+  for (const obs of map.obstacles ?? []) {
+    const ox = obs.tx * cellW;
+    const oy = obs.ty * cellH;
+    const ow = obs.tileWidth * cellW;
+    const oh = obs.tileHeight * cellH;
+    ctx.fillStyle = '#a8a29e';
+    ctx.beginPath();
+    ctx.arc(ox + ow * 0.34, oy + oh * 0.45, Math.max(1.4, ow * 0.22), 0, Math.PI * 2);
+    ctx.arc(ox + ow * 0.68, oy + oh * 0.58, Math.max(1.4, ow * 0.2), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#65a30d';
+    ctx.beginPath();
+    ctx.arc(ox + ow * 0.48, oy + oh * 0.35, Math.max(1.2, ow * 0.16), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (const hz of map.hazards ?? []) {
+    const hx = (hz.x / TILE_SIZE) * cellW;
+    const hy = (hz.y / TILE_SIZE) * cellH;
+    const hr = Math.max(detailed ? 2.8 : 1.7, (hz.radius / TILE_SIZE) * cellW);
+    ctx.fillStyle = '#7c4521';
+    ctx.beginPath();
+    ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+    ctx.fill();
+    if (detailed) {
+      ctx.strokeStyle = '#d6b48c';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
     }
   }
 

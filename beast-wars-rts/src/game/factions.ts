@@ -2202,3 +2202,12 @@ export function canUnitBoardElephant(def: UnitDef): boolean {
   }
   return true;
 }
+
+export function isFinalBossUnit(defId: string): boolean {
+  return defId === 'i_queen' || defId === 'r_trex' || defId === 'm_mammoth';
+}
+
+export function isVeteranUnit(defId: string, kills: number): boolean {
+  return kills >= 10 && !isFinalBossUnit(defId);
+}
+

@@ -45,6 +45,7 @@ export class AiController {
   private easyFlavor: EasyPersonality;
   private easyAggressionScale: number;
   private fleeingUntil = new Map<number, number>();
+  private workerDefenderTargets = new Map<number, number>();
   private kitingUntil = new Map<number, number>();
   private defenderReleaseAt = 0;
   private defendingUnitIds = new Set<number>();
@@ -200,25 +201,160 @@ export class AiController {
     const enemyAnchor = this.findNearestHostileAnchor(mainHq, enemyBuildings, enemyUnits);
 
     // =========================================================================
-    // 1. UNIVERSAL WORKER SURVIVAL & RE-ROUTING
+    // 1. UNIVERSAL WORKER SELF-DEFENSE & SURVIVAL
     // =========================================================================
+    const visibleEnemyById = new Map<number, Unit>();
+    for (const eu of enemyUnits) visibleEnemyById.set(eu.id, eu);
+
+    // Release defending workers if target died, vanished from vision, or ran far outside base/mineral line
+    const releasedWorkerIds = new Set<number>();
+    for (const [wid, targetId] of [...this.workerDefenderTargets.entries()]) {
+      const w = workers.find((u) => u.id === wid);
+      const target = visibleEnemyById.get(targetId);
+      const stillNearBase =
+        target &&
+        (myBuildings.some((b) => Math.hypot(target.x - b.x, target.y - b.y) <= 340) ||
+          workers.some((ow) => !this.workerDefenderTargets.has(ow.id) && Math.hypot(target.x - ow.x, target.y - ow.y) <= 230));
+      if (!w || !target || !stillNearBase) {
+        this.workerDefenderTargets.delete(wid);
+        if (w && w.order === 'attackTarget' && w.targetEntityId === targetId) {
+          releasedWorkerIds.add(w.id);
+        }
+      }
+    }
+
     let attackedWorkerThreat: { wx: number; wy: number; enemy: Unit } | null = null;
+    const threatenedWorkers: Array<{ w: Unit; threat: Unit }> = [];
     for (const w of workers) {
       if (w.transportId != null) continue;
-      const nearbyEnemy = this.findNearestHostileUnit(w.x, w.y, 160, enemyUnits);
-      const recentlyHit = now - (w.lastDamagedAt ?? -99) <= 2.4;
-      const urgentThreat = nearbyEnemy ?? (recentlyHit ? this.findNearestHostileUnit(w.x, w.y, 260, enemyUnits) : null);
-
+      const nearbyEnemy = this.findNearestHostileUnit(w.x, w.y, 175, enemyUnits);
+      const recentlyHit = now - (w.lastDamagedAt ?? -99) <= 2.6;
+      const urgentThreat = nearbyEnemy ?? (recentlyHit ? this.findNearestHostileUnit(w.x, w.y, 265, enemyUnits) : null);
       if (urgentThreat) {
+        threatenedWorkers.push({ w, threat: urgentThreat });
         if (!attackedWorkerThreat) {
           attackedWorkerThreat = { wx: w.x, wy: w.y, enemy: urgentThreat };
         }
+      }
+    }
+
+    if (attackedWorkerThreat) {
+      const primaryThreat = attackedWorkerThreat.enemy;
+      const localEnemies = enemyUnits.filter((eu) => Math.hypot(eu.x - primaryThreat.x, eu.y - primaryThreat.y) <= 260);
+      const allGroundTargetable =
+        localEnemies.length > 0 &&
+        localEnemies.every((eu) => {
+          const eDef = UNIT_DEFS[eu.defId];
+          if (!eDef || eDef.isFlyer || (eu.flightTimer ?? 0) > 0) return false;
+          const eHp = eu.hp + (eu.shield ?? 0);
+          if (eDef.isKamikaze) return false;
+          if ((eDef.isCleave || eDef.isStomp || (eDef.splashRadius ?? 0) >= 35) && eHp > 65) return false;
+          return true;
+        });
+
+      const localCombatDefenders = combatUnits.filter(
+        (cu) =>
+          cu.transportId == null &&
+          Math.hypot(cu.x - primaryThreat.x, cu.y - primaryThreat.y) <= 135 &&
+          (UNIT_DEFS[cu.defId]?.attackDamage ?? 0) > 0
+      );
+      const localEnemyHp = localEnemies.reduce((sum, eu) => sum + eu.hp + (eu.shield ?? 0), 0);
+      const combatDefenderDps = localCombatDefenders.reduce((sum, cu) => {
+        const cDef = UNIT_DEFS[cu.defId];
+        return sum + (cDef ? cDef.attackDamage / Math.max(0.35, cDef.attackCooldown) : 0);
+      }, 0);
+      const defendersAlreadyHandling = localCombatDefenders.length >= 2 && combatDefenderDps * 3.0 >= localEnemyHp;
+
+      const fightingWorkerIds = new Set<number>();
+      if (allGroundTargetable && !defendersAlreadyHandling && localEnemies.length <= 3) {
+        const localEnemyDps = localEnemies.reduce((sum, eu) => {
+          const eDef = UNIT_DEFS[eu.defId];
+          if (!eDef || eDef.attackDamage <= 0) return sum;
+          return sum + eDef.attackDamage / Math.max(0.35, eDef.attackCooldown) + (eDef.poisonDps ?? 0) * 0.55;
+        }, 0);
+        const totalEnemyThorns = localEnemies.reduce((sum, eu) => sum + (UNIT_DEFS[eu.defId]?.thornsDamage ?? 0), 0);
+
+        const candidateWorkers = workers
+          .filter(
+            (w) =>
+              w.transportId == null &&
+              (w.disabledTimer ?? 0) <= 0 &&
+              (w.stunTimer ?? 0) <= 0 &&
+              w.order !== 'build' &&
+              !w.pendingBuildSite &&
+              w.order !== 'repair' &&
+              w.order !== 'excavate' &&
+              (UNIT_DEFS[w.defId]?.attackDamage ?? 0) > 0 &&
+              Math.hypot(w.x - primaryThreat.x, w.y - primaryThreat.y) <= 310 &&
+              !(w.hp <= w.maxHp * 0.34 && w.shield <= 0)
+          )
+          .sort((a, b) => {
+            const da = Math.hypot(a.x - primaryThreat.x, a.y - primaryThreat.y);
+            const db = Math.hypot(b.x - primaryThreat.x, b.y - primaryThreat.y);
+            return da - db;
+          });
+
+        const safetyMult = difficulty === 'easy' ? 1.65 : 1.4;
+        let neededCount = 0;
+        const maxPull = Math.min(candidateWorkers.length, 10);
+        for (let k = 1; k <= maxPull; k++) {
+          const squad = candidateWorkers.slice(0, k);
+          const crowdFactor = k <= 4 ? 0.92 : k <= 7 ? 0.8 : 0.7;
+          let squadHp = 0;
+          let squadDps = 0;
+          let squadAtkPerSec = 0;
+          let minWorkerHp = Infinity;
+          for (const w of squad) {
+            const wDef = UNIT_DEFS[w.defId]!;
+            const whp = w.hp + (w.shield ?? 0);
+            squadHp += whp;
+            if (whp < minWorkerHp) minWorkerHp = whp;
+            const atkRate = 1 / Math.max(0.35, wDef.attackCooldown);
+            squadAtkPerSec += atkRate * crowdFactor;
+            squadDps += wDef.attackDamage * atkRate * crowdFactor;
+          }
+          const ttk = localEnemyHp / Math.max(0.5, squadDps);
+          const expectedDamage = localEnemyDps * ttk + totalEnemyThorns * squadAtkPerSec * ttk;
+          if (
+            ttk <= 12 &&
+            squadHp >= expectedDamage * safetyMult &&
+            squadHp - expectedDamage >= minWorkerHp * Math.max(0.8, k * 0.45)
+          ) {
+            neededCount = k;
+            break;
+          }
+        }
+
+        if (neededCount > 0) {
+          const pullCount =
+            neededCount === 1 && localEnemyHp <= 20
+              ? Math.min(candidateWorkers.length, 2)
+              : Math.min(candidateWorkers.length, Math.max(2, neededCount + 1), 10);
+          const pullSquad = candidateWorkers.slice(0, pullCount);
+          for (const w of pullSquad) {
+            fightingWorkerIds.add(w.id);
+            this.workerDefenderTargets.set(w.id, primaryThreat.id);
+            this.fleeingUntil.delete(w.id);
+            releasedWorkerIds.delete(w.id);
+            if (w.order !== 'attackTarget' || w.targetEntityId !== primaryThreat.id) {
+              cb.issueAttackTarget([w], primaryThreat.id);
+            }
+          }
+        }
+      }
+
+      // If no winnable worker defense exists (or extra non-fighting workers are endangered), flee as usual
+      for (const { w, threat } of threatenedWorkers) {
+        if (fightingWorkerIds.has(w.id)) continue;
+        // Release stale defending state if this worker wasn't picked (e.g., wounded or threat escalated)
+        this.workerDefenderTargets.delete(w.id);
+
         const safeHq =
           [...hqs].sort((a, b) => Math.hypot(a.x - w.x, a.y - w.y) - Math.hypot(b.x - w.x, b.y - w.y))[0] ?? mainHq;
-        const awayDx = w.x - urgentThreat.x;
-        const awayDy = w.y - urgentThreat.y;
+        const awayDx = w.x - threat.x;
+        const awayDy = w.y - threat.y;
         const awayLen = Math.max(1, Math.hypot(awayDx, awayDy));
-        const hqClear = Math.hypot(safeHq.x - urgentThreat.x, safeHq.y - urgentThreat.y) > 130;
+        const hqClear = Math.hypot(safeHq.x - threat.x, safeHq.y - threat.y) > 130;
         const fleeX = hqClear ? safeHq.x + (awayDx / awayLen) * 56 : w.x + (awayDx / awayLen) * 185;
         const fleeY = hqClear ? safeHq.y + (awayDy / awayLen) * 56 : w.y + (awayDy / awayLen) * 185;
         const clampedX = Math.max(TILE_SIZE * 2.5, Math.min(worldSize - TILE_SIZE * 2.5, fleeX));
@@ -229,7 +365,14 @@ export class AiController {
           cb.issueMove([w], clampedX, clampedY);
           this.fleeingUntil.set(w.id, now + (difficulty === 'impossible' || difficulty === 'hard' ? 3.5 : 2.8));
         }
-      } else if (recentlyHit) {
+      }
+    }
+
+    const threatenedIds = new Set(threatenedWorkers.map((t) => t.w.id));
+    for (const w of workers) {
+      if (w.transportId != null || threatenedIds.has(w.id) || this.workerDefenderTargets.has(w.id)) continue;
+      const recentlyHit = now - (w.lastDamagedAt ?? -99) <= 2.6;
+      if (recentlyHit) {
         const safeHq =
           [...hqs].sort((a, b) => Math.hypot(a.x - w.x, a.y - w.y) - Math.hypot(b.x - w.x, b.y - w.y))[0] ?? mainHq;
         const fleeEnd = this.fleeingUntil.get(w.id) ?? 0;
@@ -267,6 +410,7 @@ export class AiController {
           .filter(
             (w) =>
               !this.fleeingUntil.has(w.id) &&
+              !this.workerDefenderTargets.has(w.id) &&
               w.order !== 'build' &&
               !w.pendingBuildSite &&
               w.order !== 'excavate' &&
@@ -375,11 +519,11 @@ export class AiController {
     // Assign idle harvesters + recover stuck workers whose assigned HQ/resource vanished
     const hqIdsSet = new Set(hqs.map((h) => h.id));
     for (const w of harvesters) {
-      if (this.fleeingUntil.has(w.id)) continue;
+      if (this.fleeingUntil.has(w.id) || this.workerDefenderTargets.has(w.id)) continue;
       const badReturnHq = w.order === 'returnCargo' && (!w.assignedHqId || !hqIdsSet.has(w.assignedHqId));
       const stuckHarvest =
         (w.order === 'harvest' || w.order === 'returnCargo') && (w.stuckTimer ?? 0) >= 1.6;
-      if (w.order === 'idle' || badReturnHq || stuckHarvest) {
+      if (w.order === 'idle' || releasedWorkerIds.has(w.id) || badReturnHq || stuckHarvest) {
         if (activeExcavateMon && excavatingWorkers < desiredExcavators && w.order === 'idle') {
           cb.assignExcavate(w, activeExcavateMon);
           excavatingWorkers++;
@@ -401,6 +545,13 @@ export class AiController {
             }
           }
         }
+      }
+    }
+
+    for (const wid of releasedWorkerIds) {
+      const rw = workers.find((u) => u.id === wid);
+      if (rw && rw.order === 'attackTarget') {
+        cb.issueMove([rw], mainHq.x, mainHq.y);
       }
     }
 

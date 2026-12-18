@@ -10549,405 +10549,120 @@ function buildBuildingSprite(
       p.rect(cx - 6, cy + 21, 12, 2, team.flag);
       drawMiniFlag(p, cx + 19, cy + 6, team);
     } else if (defId === 'r_dracotree') {
-      // 2x2 Draco Tree (128x128 high-detail tropical rainforest emergent giant):
-      // Sweeping plank buttress roots on mossy rainforest floor with rainwater pool, broad taro/fern fronds & shelf mushrooms,
-      // deeply grooved bark trunk with climbing lianas, bromeliads & orchids, sun-dappled multi-tiered rainforest leaf canopy
-      // with hanging vines, plus detailed basking & gliding Draco lizards!
-      const canvas = document.createElement('canvas');
-      canvas.width = 128;
-      canvas.height = 128;
-      const g = canvas.getContext('2d')!;
-      g.imageSmoothingEnabled = true;
-      g.imageSmoothingQuality = 'high';
-
-      const drawPoly = (pts: [number, number][], fill: string, stroke?: string, lw = 2.0) => {
-        g.beginPath();
-        g.moveTo(pts[0][0], pts[0][1]);
-        for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
-        g.closePath();
-        g.fillStyle = fill;
-        g.fill();
-        if (stroke) {
-          g.strokeStyle = stroke;
-          g.lineWidth = lw;
-          g.stroke();
-        }
-      };
-
-      const drawTropicalLeafSprig = (x: number, y: number, ang: number, len: number, wid: number, fill: string, vein: string) => {
-        g.save();
-        g.translate(x, y);
-        g.rotate(ang);
-        g.fillStyle = fill;
-        g.strokeStyle = '#052e16';
-        g.lineWidth = 1.1;
-        g.beginPath();
-        g.moveTo(0, 0);
-        g.quadraticCurveTo(len * 0.45, -wid, len, 0);
-        g.quadraticCurveTo(len * 0.45, wid, 0, 0);
-        g.fill();
-        g.stroke();
-        g.strokeStyle = vein;
-        g.lineWidth = 0.9;
-        g.beginPath();
-        g.moveTo(1, 0);
-        g.lineTo(len * 0.85, 0);
-        g.stroke();
-        g.restore();
-      };
-
-      // Deep rainforest canopy floor shadow
-      g.fillStyle = 'rgba(6, 20, 10, 0.44)';
-      g.beginPath();
-      g.ellipse(64, 107, 56, 16, 0, 0, Math.PI * 2);
-      g.fill();
-
-      // Rich damp rainforest humus mound & lush mossy bank
-      drawPoly(
+      // 2x2 Draco Tree (64x64 PixBuf): tropical rainforest buttress tree matching r_grove & Reptile buildings,
+      // with mossy root boulders, fern fronds, lashed Draco perch, layered forest canopy, hanging vines & gliding Draco lizards
+      p.poly(
         [
-          [12, 104],
-          [24, 90],
-          [104, 90],
-          [116, 104],
-          [94, 115],
-          [34, 115],
+          [cx - 24, cy + 19],
+          [cx - 19, cy + 10],
+          [cx + 19, cy + 10],
+          [cx + 24, cy + 19],
+          [cx + 15, cy + 24],
+          [cx - 15, cy + 24],
         ],
-        '#2b1e12',
-        '#140d07',
-        2.2
+        '#365314',
+        '#1a2e05',
+        '#4d7c0f'
       );
-      g.fillStyle = '#365314';
-      g.beginPath();
-      g.ellipse(64, 99, 44, 11, 0, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#4d7c0f';
-      g.beginPath();
-      g.ellipse(64, 97, 34, 7.5, 0, 0, Math.PI * 2);
-      g.fill();
+      // Mossy limestone stones & broad rainforest fern fronds at tree base
+      p.ellipse(cx - 18, cy + 16, 4.8, 3.2, '#57534e', '#292524', '#78716c');
+      p.ellipse(cx + 18, cy + 16, 4.8, 3.2, '#57534e', '#292524', '#78716c');
+      p.set(cx - 19, cy + 14, '#65a30d');
+      p.set(cx + 17, cy + 14, '#65a30d');
+      p.poly([[cx - 25, cy + 14], [cx - 21, cy + 6], [cx - 12, cy + 13]], '#15803d', '#052e16', '#4ade80');
+      p.poly([[cx + 25, cy + 14], [cx + 21, cy + 6], [cx + 12, cy + 13]], '#15803d', '#052e16', '#4ade80');
 
-      // Glistening rainforest rainwater puddle beside left root hollow
-      g.fillStyle = '#0e7490';
-      g.strokeStyle = '#164e63';
-      g.lineWidth = 1.4;
-      g.beginPath();
-      g.ellipse(32, 107, 10.5, 4.2, -0.1, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#67e8f9';
-      g.beginPath();
-      g.ellipse(30, 106, 4.5, 1.3, -0.1, 0, Math.PI * 2);
-      g.fill();
-
-      // Moss-covered limestone boulders at tree base
-      drawPoly([[15, 102], [20, 92], [33, 92], [35, 103]], '#57534e', '#292524', 1.6);
-      drawPoly([[92, 103], [96, 93], [110, 94], [113, 104]], '#57534e', '#292524', 1.6);
-      g.fillStyle = '#65a30d';
-      g.beginPath();
-      g.ellipse(24, 93, 6, 2.5, 0.1, 0, Math.PI * 2);
-      g.ellipse(103, 94, 6.5, 2.5, -0.15, 0, Math.PI * 2);
-      g.fill();
-
-      // Broad tropical elephant-ear / taro leaves & rainforest ferns around roots
-      drawTropicalLeafSprig(26, 98, -2.5, 16, 6.5, '#15803d', '#4ade80');
-      drawTropicalLeafSprig(29, 100, -1.9, 14, 5.5, '#22c55e', '#86efac');
-      drawTropicalLeafSprig(100, 99, -0.5, 16, 6.2, '#15803d', '#4ade80');
-      drawTropicalLeafSprig(96, 101, -1.1, 14, 5.2, '#22c55e', '#86efac');
-      drawTropicalLeafSprig(42, 109, -2.7, 13, 4.5, '#16a34a', '#84cc16');
-      drawTropicalLeafSprig(86, 109, -0.4, 13, 4.5, '#16a34a', '#84cc16');
-
-      // Towering fluted tropical rainforest buttress trunk (wide sweeping plank roots!)
-      drawPoly(
+      // Sweeping flared tropical buttress trunk & roots
+      p.poly(
         [
-          [26, 106],
-          [42, 92],
-          [50, 74],
-          [52, 42],
-          [76, 42],
-          [78, 74],
-          [86, 92],
-          [102, 106],
-          [84, 104],
-          [74, 96],
-          [68, 108],
-          [60, 108],
-          [54, 96],
-          [44, 104],
+          [cx - 17, cy + 21],
+          [cx - 9, cy + 9],
+          [cx - 6, cy - 8],
+          [cx + 6, cy - 8],
+          [cx + 9, cy + 9],
+          [cx + 17, cy + 21],
+          [cx + 7, cy + 22],
+          [cx, cy + 17],
+          [cx - 7, cy + 22],
         ],
-        '#4a2c16',
-        '#221107',
-        2.2
+        '#5c381c',
+        '#291509',
+        '#92400e'
       );
-      // Center plank buttress fin & warm sunlit mahogany bark channels
-      drawPoly([[57, 108], [61, 78], [67, 78], [71, 108]], '#6e3f1d', '#291509', 1.6);
-      g.fillStyle = '#7c4a21';
-      g.beginPath();
-      g.moveTo(54, 86);
-      g.lineTo(55, 45);
-      g.lineTo(66, 45);
-      g.lineTo(65, 86);
-      g.closePath();
-      g.fill();
+      p.thickLine(cx - 6, cy + 10, cx - 15, cy + 20, '#451a03');
+      p.thickLine(cx + 6, cy + 10, cx + 15, cy + 20, '#451a03');
+      p.line(cx - 1, cy - 6, cx - 1, cy + 16, '#92400e');
+      p.line(cx + 2, cy - 4, cx + 3, cy + 15, '#291509');
+      p.line(cx - 4, cy + 3, cx - 6, cy + 14, '#291509');
 
-      // Deep vertical bark fissures & pale rainforest lichen patches
-      g.strokeStyle = '#291509';
-      g.lineWidth = 1.5;
-      for (const [bx0, bx1] of [
-        [56, 51],
-        [61, 61],
-        [67, 69],
-        [73, 79],
-      ] as const) {
-        g.beginPath();
-        g.moveTo(bx0, 48);
-        g.quadraticCurveTo((bx0 + bx1) * 0.5, 72, bx1, 96);
-        g.stroke();
-      }
-      g.fillStyle = '#84cc16';
-      g.globalAlpha = 0.72;
-      g.beginPath();
-      g.ellipse(57, 76, 3.2, 2.2, 0.2, 0, Math.PI * 2);
-      g.ellipse(71, 64, 2.6, 3.4, -0.3, 0, Math.PI * 2);
-      g.fill();
-      g.globalAlpha = 1;
+      // Bark moss patches & orange shelf mushrooms
+      p.ellipse(cx - 5, cy + 9, 2.2, 1.5, '#65a30d', '#365314');
+      p.rect(cx - 8, cy + 13, 3, 2, '#ea580c');
+      p.rect(cx + 6, cy + 12, 3, 2, '#ea580c');
 
-      // Orange/amber bracket shelf mushrooms growing on shaded lower bark
-      for (const [mx, my, mw] of [
-        [49, 88, 5.5],
-        [52, 91, 4.2],
-        [77, 86, 5.2],
-      ] as const) {
-        g.fillStyle = '#ea580c';
-        g.strokeStyle = '#7c2d12';
-        g.lineWidth = 1.1;
-        g.beginPath();
-        g.ellipse(mx, my, mw, 2.2, 0, 0, Math.PI * 2);
-        g.fill();
-        g.stroke();
-      }
+      // Lashed timber Draco launch perch & team cloth sash on trunk
+      p.rect(cx - 10, cy + 1, 20, 3, '#92400e');
+      p.line(cx - 9, cy + 1, cx + 9, cy + 1, '#d97706');
+      p.line(cx - 7, cy + 1, cx - 7, cy + 3, '#fde68a');
+      p.line(cx + 6, cy + 1, cx + 6, cy + 3, '#fde68a');
+      p.rect(cx - 6, cy + 8, 12, 3, team.flag);
+      p.line(cx - 6, cy + 8, cx + 5, cy + 8, team.flagHi);
+      p.line(cx - 6, cy + 11, cx + 5, cy + 11, team.trimDark);
 
-      // Twisting strangler-fig vine wrapping up the trunk
-      g.strokeStyle = '#3f6212';
-      g.lineWidth = 2.8;
-      g.beginPath();
-      g.moveTo(45, 97);
-      g.bezierCurveTo(60, 86, 74, 72, 54, 52);
-      g.stroke();
-      g.strokeStyle = '#84cc16';
-      g.lineWidth = 1.1;
-      g.beginPath();
-      g.moveTo(45, 96);
-      g.bezierCurveTo(60, 85, 73, 71, 54, 51);
-      g.stroke();
+      // Spreading gnarled branches reaching into canopy
+      p.thickLine(cx - 4, cy - 6, cx - 19, cy - 14, '#5c381c');
+      p.thickLine(cx + 4, cy - 6, cx + 19, cy - 14, '#5c381c');
+      p.thickLine(cx, cy - 7, cx, cy - 19, '#5c381c');
 
-      // Massive spreading gnarled rainforest limbs reaching out into the canopy
-      g.lineCap = 'round';
-      const drawBranch = (x0: number, y0: number, cx0: number, cy0: number, x1: number, y1: number, w: number) => {
-        g.strokeStyle = '#291509';
-        g.lineWidth = w + 2.6;
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.quadraticCurveTo(cx0, cy0, x1, y1);
-        g.stroke();
-        g.strokeStyle = '#6b3e1b';
-        g.lineWidth = w;
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.quadraticCurveTo(cx0, cy0, x1, y1);
-        g.stroke();
-      };
-      drawBranch(60, 50, 42, 42, 22, 33, 6.2);
-      drawBranch(68, 50, 86, 41, 106, 33, 6.2);
-      drawBranch(64, 48, 63, 33, 64, 18, 6.4);
-      drawBranch(56, 46, 44, 34, 37, 22, 4.4);
-      drawBranch(72, 46, 84, 34, 91, 23, 4.4);
+      // Deep shaded inner canopy tiers
+      p.poly(
+        [
+          [cx - 28, cy - 5],
+          [cx - 24, cy - 17],
+          [cx - 11, cy - 22],
+          [cx + 11, cy - 22],
+          [cx + 24, cy - 17],
+          [cx + 28, cy - 5],
+          [cx + 19, cy + 2],
+          [cx - 19, cy + 2],
+        ],
+        '#0b321e',
+        '#051a0f',
+        '#14532d'
+      );
 
-      // Sun-warmed lashed bamboo/timber basking perch strapped to mid-trunk
-      drawPoly([[46, 63], [83, 60], [83, 67], [46, 70]], '#92400e', '#451a03', 1.6);
-      g.fillStyle = '#d97706';
-      g.fillRect(49, 62, 31, 2.2);
-      g.strokeStyle = '#fef3c7';
-      g.lineWidth = 1.2;
-      g.beginPath();
-      g.moveTo(54, 62);
-      g.lineTo(54, 69);
-      g.moveTo(74, 61);
-      g.lineTo(74, 68);
-      g.stroke();
+      // Hanging jungle liana vines
+      p.line(cx - 23, cy + 1, cx - 24, cy + 12, '#365314');
+      p.line(cx - 16, cy + 1, cx - 17, cy + 9, '#4d7c0f');
+      p.line(cx + 16, cy + 1, cx + 17, cy + 10, '#4d7c0f');
+      p.line(cx + 23, cy + 1, cx + 24, cy + 12, '#365314');
 
-      // Team-colored tribal cloth sash wrapped cleanly around lower trunk
-      g.fillStyle = team.flag;
-      g.fillRect(52, 74, 24, 5);
-      g.strokeStyle = team.trimDark;
-      g.lineWidth = 1.4;
-      g.strokeRect(52, 74, 24, 5);
+      // Sunlit multi-tiered tropical leaf crowns matching r_grove & Reptile jungle foliage
+      p.poly([[cx - 27, cy - 4], [cx - 23, cy - 16], [cx - 9, cy - 18], [cx - 6, cy - 3]], '#14532d', '#052e16', '#4d7c0f');
+      p.poly([[cx + 6, cy - 3], [cx + 9, cy - 18], [cx + 23, cy - 16], [cx + 27, cy - 4]], '#14532d', '#052e16', '#4d7c0f');
+      p.poly([[cx - 18, cy - 10], [cx - 13, cy - 25], [cx, cy - 28], [cx + 13, cy - 25], [cx + 18, cy - 10], [cx + 8, cy - 5], [cx - 8, cy - 5]], '#15803d', '#052e16', '#65a30d');
+      p.ellipse(cx - 11, cy - 18, 6.2, 4.2, '#16a34a', '#14532d', '#84cc16');
+      p.ellipse(cx + 11, cy - 17, 6.2, 4.2, '#16a34a', '#14532d', '#84cc16');
+      p.ellipse(cx, cy - 22, 8.2, 5.0, '#22c55e', '#15803d', '#a3e635');
 
-      // Deep shaded inner rainforest canopy silhouettes
-      const drawCanopyCluster = (
-        lx: number,
-        ly: number,
-        r: number,
-        darkCol: string,
-        midCol: string,
-        hiCol: string
-      ) => {
-        const lobes = [
-          [0, 0, r, r * 0.72],
-          [-r * 0.56, r * 0.14, r * 0.62, r * 0.48],
-          [r * 0.56, r * 0.14, r * 0.62, r * 0.48],
-          [-r * 0.25, -r * 0.34, r * 0.6, r * 0.48],
-          [r * 0.26, -r * 0.32, r * 0.58, r * 0.46],
-        ] as const;
-        g.fillStyle = darkCol;
-        g.strokeStyle = '#031d13';
-        g.lineWidth = 1.6;
-        for (const [dx, dy, rxL, ryL] of lobes) {
-          g.beginPath();
-          g.ellipse(lx + dx, ly + dy, rxL, ryL, 0, 0, Math.PI * 2);
-          g.fill();
-          g.stroke();
-        }
-        g.fillStyle = midCol;
-        for (const [dx, dy, rxL, ryL] of lobes) {
-          g.beginPath();
-          g.ellipse(lx + dx * 0.85, ly + dy * 0.85 - 1.2, rxL * 0.8, ryL * 0.75, 0, 0, Math.PI * 2);
-          g.fill();
-        }
-        g.fillStyle = hiCol;
-        g.beginPath();
-        g.ellipse(lx - r * 0.16, ly - r * 0.3, r * 0.52, r * 0.34, -0.14, 0, Math.PI * 2);
-        g.fill();
-      };
+      // Subtle rainforest bromeliad blossoms in branch forks
+      p.rect(cx - 13, cy - 11, 2, 2, '#ef4444');
+      p.rect(cx + 11, cy - 11, 2, 2, '#f97316');
+      p.rect(cx - 1, cy - 13, 2, 2, '#ec4899');
 
-      drawCanopyCluster(28, 36, 21, '#022c22', '#064e3b', '#15803d');
-      drawCanopyCluster(100, 36, 21, '#022c22', '#064e3b', '#15803d');
-      drawCanopyCluster(64, 28, 27, '#052e16', '#14532d', '#16a34a');
+      // Basking Draco Lizard on wooden perch (with flared golden dewlap)
+      p.ellipse(cx + 2, cy - 2, 2.2, 3.6, '#65a30d', '#365314', '#a3e635');
+      p.line(cx + 1, cy + 1, cx - 1, cy + 6, '#3f6212');
+      p.poly([[cx + 3, cy - 4], [cx + 7, cy - 3], [cx + 4, cy - 1]], '#facc15', '#ea580c');
 
-      // Hanging rainforest aerial roots & leafy liana vines
-      const vineSpecs: Array<[number, number, number, number]> = [
-        [15, 45, 74, 3],
-        [24, 46, 68, -2],
-        [39, 44, 65, 2],
-        [89, 44, 66, -2],
-        [103, 46, 72, 2],
-        [112, 44, 69, -3],
-      ];
-      for (const [vx, vy0, vy1, sway] of vineSpecs) {
-        g.strokeStyle = '#365314';
-        g.lineWidth = 1.7;
-        g.beginPath();
-        g.moveTo(vx, vy0);
-        g.quadraticCurveTo(vx + sway, (vy0 + vy1) * 0.5, vx - sway * 0.6, vy1);
-        g.stroke();
-        // Tiny paired leaves along the hanging vine
-        g.fillStyle = '#4d7c0f';
-        for (let ly = vy0 + 6; ly < vy1 - 3; ly += 8) {
-          g.beginPath();
-          g.ellipse(vx + (ly % 16 === 0 ? 2 : -2), ly, 2.2, 1.1, 0.4, 0, Math.PI * 2);
-          g.fill();
-        }
-      }
+      // Gliding Draco Lizard launching from left branch with bright amber-orange ribbed gliding wings!
+      p.ellipseAng(cx - 15, cy - 5, 5.6, 3.0, -0.35, '#f97316', '#9a3412', '#facc15');
+      p.ellipseAng(cx - 15, cy - 5, 2.2, 4.4, 1.2, '#65a30d', '#365314', '#a3e635');
+      p.line(cx - 12, cy - 3, cx - 8, cy - 1, '#4d7c0f');
 
-      // Vivid scarlet bromeliad rosettes & magenta rainforest orchids perched in branch crotches!
-      for (const [bx, by, col] of [
-        [49, 45, '#ef4444'],
-        [79, 45, '#f97316'],
-        [63, 41, '#ec4899'],
-      ] as const) {
-        drawTropicalLeafSprig(bx, by, -2.3, 7, 2.2, '#22c55e', '#bef264');
-        drawTropicalLeafSprig(bx, by, -0.8, 7, 2.2, '#22c55e', '#bef264');
-        g.fillStyle = col;
-        g.beginPath();
-        g.arc(bx, by - 2, 2.4, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#fef08a';
-        g.beginPath();
-        g.arc(bx, by - 2, 0.9, 0, Math.PI * 2);
-        g.fill();
-      }
-
-      // Sunlit multi-tiered tropical rainforest crowns with dappled chartreuse-lime leaf highlights
-      drawCanopyCluster(33, 28, 19, '#14532d', '#15803d', '#65a30d');
-      drawCanopyCluster(95, 29, 19, '#14532d', '#15803d', '#65a30d');
-      drawCanopyCluster(64, 18, 25, '#14532d', '#16a34a', '#84cc16');
-      drawCanopyCluster(47, 21, 15, '#15803d', '#22c55e', '#a3e635');
-      drawCanopyCluster(81, 22, 15, '#15803d', '#22c55e', '#a3e635');
-      drawCanopyCluster(64, 12, 14, '#16a34a', '#4ade80', '#bef264');
-
-      // Subtle golden sunlight dapples across upper rainforest leaves
-      g.fillStyle = 'rgba(254, 240, 138, 0.24)';
-      for (const [dx, dy, dr] of [
-        [56, 11, 5],
-        [72, 16, 4.5],
-        [31, 23, 4],
-        [94, 24, 4],
-      ] as const) {
-        g.beginPath();
-        g.arc(dx, dy, dr, 0, Math.PI * 2);
-        g.fill();
-      }
-
-      // Live Draco Lizard #1 basking vertically on the lower-right trunk & wooden perch
-      g.strokeStyle = '#3f4a1c';
-      g.lineWidth = 2.6;
-      g.beginPath();
-      g.moveTo(64, 66);
-      g.quadraticCurveTo(58, 76, 62, 86);
-      g.stroke();
-      g.fillStyle = '#6b7c32';
-      g.strokeStyle = '#1a2e05';
-      g.lineWidth = 1.1;
-      g.beginPath();
-      g.ellipse(65, 61, 3.8, 6.4, 0.22, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      // Flared golden throat dewlap on basking Draco
-      g.fillStyle = '#facc15';
-      g.strokeStyle = '#ea580c';
-      g.lineWidth = 1.0;
-      g.beginPath();
-      g.moveTo(67, 56);
-      g.lineTo(74, 57);
-      g.lineTo(68, 61);
-      g.closePath();
-      g.fill();
-      g.stroke();
-
-      // Live Draco Lizard #2 launching off the left rainforest bough with vibrant amber-spotted gliding wings!
-      g.save();
-      g.translate(28, 44);
-      g.rotate(-0.34);
-      g.fillStyle = '#f97316';
-      g.strokeStyle = '#7c2d12';
-      g.lineWidth = 1.2;
-      g.beginPath();
-      g.ellipse(0, 0, 10.5, 5.2, 0, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#facc15';
-      g.beginPath();
-      g.ellipse(0, 0, 7.6, 3.0, 0, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#451a03';
-      g.beginPath();
-      g.arc(-4, -1.8, 0.9, 0, Math.PI * 2);
-      g.arc(4, 1.8, 0.9, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#6b7c32';
-      g.beginPath();
-      g.ellipse(0, 0, 2.5, 6.2, 0.9, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-
-      // Team-colored woven rainforest pennant banner hanging from right bough
-      g.strokeStyle = '#451a03';
-      g.lineWidth = 2.1;
-      g.beginPath();
-      g.moveTo(100, 44);
-      g.lineTo(100, 78);
-      g.stroke();
-      drawPoly([[101, 47], [118, 52], [101, 58]], team.flag, team.trimDark, 1.5);
-
-      return { canvas, w: 128, h: 128 };
+      // Team flag anchored at base edge
+      p.rect(cx - 6, cy + 20, 12, 2, team.flag);
+      drawMiniFlag(p, cx + 19, cy + 5, team);
     } else {
       // r_excavation (4x4 = 128x128): starts as a packed earthen dirt pit; as Geckos dig through stages 0..7,
       // dirt clods & earth strata are cleared away piece-by-piece until the full T-Rex skeleton gleams out!

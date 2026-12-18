@@ -3,6 +3,7 @@ import { ArrowLeft, BookOpen, ChevronDown, ChevronUp, Film, Flag, LogOut, Messag
 import {
   BUILDING_DEFS,
   getBuildingsForRace,
+  isVeteranUnit,
   MAPS,
   PLAYER_COLORS,
   RACES,
@@ -805,6 +806,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                       {singleUnit.siegeState === 'entering' ? 'SIEGING' : 'EMERGING'} {(singleUnit.siegeTimer ?? 0).toFixed(1)}s
                     </span>
                   )}
+                {isVeteranUnit(singleUnit.defId, singleUnit.kills) && (
+                  <span className="text-[9px] font-bold px-1.5 bg-amber-950/90 text-amber-300 border border-amber-400 rounded">
+                    👑 VETERAN +15%
+                  </span>
+                )}
                 {singleUnit.nectarBuffed && (
                   <span className="text-[9px] font-bold px-1 bg-yellow-950 text-yellow-300 border border-yellow-600 rounded">
                     +20% HP
@@ -852,8 +858,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                     ? 3.4
                     : singleUnitDef.displaySpeed}
                 </span>
-                <span className="text-rose-200 font-semibold">
-                  · ☠ {singleUnit.kills} {singleUnit.kills === 1 ? 'kill' : 'kills'}
+                <span className={isVeteranUnit(singleUnit.defId, singleUnit.kills) ? 'text-amber-300 font-bold' : 'text-rose-200 font-semibold'}>
+                  · {isVeteranUnit(singleUnit.defId, singleUnit.kills) ? '👑' : '☠'} {singleUnit.kills}{' '}
+                  {singleUnit.kills === 1 ? 'kill' : 'kills'}
                 </span>
               </div>
 

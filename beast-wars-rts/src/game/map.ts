@@ -14,8 +14,8 @@ export const MAP_TILES = 72;
 export const WORLD_SIZE = TILE_SIZE * MAP_TILES; // 2304 x 2304
 export const SANDBOX_MAP_TILES = 44; // 1408 x 1408 completely open smaller arena
 
-// 0 = meadow grass, 1 = deep meadow band, 2 = mossy rock cliff, 3 = river/lake water, 4 = log bridge
-export type TileKind = 0 | 1 | 2 | 3 | 4;
+// 0 = meadow grass, 1 = deep meadow band, 2 = mossy rock cliff, 3 = river/lake water, 4 = log bridge, 5 = temple stone terrace, 6 = temple stairs
+export type TileKind = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface GameMap {
   mapId: MapId;
@@ -398,7 +398,27 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     ridgeRot4(40, 40, 46.5, 46.5, 1.45, 4, 0.04);
     ridgeRot4(45.5, 25, 45.5, 34, 1.35, 4, 0.04);
 
-    blobRot4(centerCoord, centerCoord, 2.2, 2.2, 2, 0.16);
+    // Lush walkable central swamp island around the giant ancient mossy swamp tree
+    for (let ty = 41; ty <= 54; ty++) {
+      for (let tx = 41; tx <= 54; tx++) {
+        const d = Math.hypot(tx - centerCoord, ty - centerCoord);
+        if (d <= 6.2) {
+          const idx = ty * tilesCount + tx;
+          tiles[idx] = hashTile(tx, ty) % 3 === 0 ? 1 : 0;
+          blocked[idx] = 0;
+          buildingBlocked[idx] = 0;
+        }
+      }
+    }
+    // Solid 2x2 central tree trunk footprint (47..48, 47..48): units walk around it, not onto the trunk
+    for (let ty = 47; ty <= 48; ty++) {
+      for (let tx = 47; tx <= 48; tx++) {
+        const idx = ty * tilesCount + tx;
+        tiles[idx] = 1;
+        blocked[idx] = 1;
+        buildingBlocked[idx] = 1;
+      }
+    }
   } else if (mapId === 'sunlit_bowl') {
     // 56x56 Clover Bowl: compact fast skirmish arena with central clover water ring, 4 broad bridges & side rock spurs
     blobRot4(17.5, 17.5, 1.3, 1.3, 2, 0.18);
@@ -455,8 +475,6 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     // Tranquil central forest pools with footbridges
     blobRot4(41.5, 27, 2.4, 2.4, 3, 0.16);
     ridgeRot4(38.5, 27, 44.5, 27, 1.15, 4, 0.02);
-
-    blobRot4(centerCoord, centerCoord, 1.9, 1.9, 2, 0.16);
   } else if (mapId === 'crimson_quarry') {
     // 96x96 Basalt Ring: sweeping outer perimeter quarry track + inner basalt mesa walls + open central coliseum
     ridgeRot4(25, 21, 36, 25, 1.45, 2, 0.14);
@@ -821,6 +839,72 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     }
   }
 
+  // Mossy Ruins: Giant stepped mossy rock temple in the center with 4 wide staircases going out
+  if (mapId === 'ruined_grove') {
+    const tMin = 35;
+    const tMax = 48;
+    // Clear flat meadow apron around the temple exterior & stair approaches
+    for (let ty = tMin - 3; ty <= tMax + 3; ty++) {
+      for (let tx = tMin - 3; tx <= tMax + 3; tx++) {
+        const idx = ty * tilesCount + tx;
+        const occupiedByBerry = resources.some((r) => r.tx === tx && r.ty === ty);
+        if (!occupiedByBerry && tiles[idx] === 2) {
+          tiles[idx] = 0;
+          blocked[idx] = 0;
+          buildingBlocked[idx] = 0;
+        }
+      }
+    }
+    // Perimeter mossy rock cliff retaining walls (2-tile thick chamfered bastion)
+    for (let ty = tMin; ty <= tMax; ty++) {
+      for (let tx = tMin; tx <= tMax; tx++) {
+        const isWall = tx <= tMin + 1 || tx >= tMax - 1 || ty <= tMin + 1 || ty >= tMax - 1;
+        const isExtremeCorner =
+          (tx === tMin || tx === tMax) && (ty === tMin || ty === tMax);
+        const idx = ty * tilesCount + tx;
+        if (isExtremeCorner) {
+          tiles[idx] = 0;
+          blocked[idx] = 0;
+          buildingBlocked[idx] = 0;
+        } else if (isWall) {
+          tiles[idx] = 2;
+          blocked[idx] = 1;
+          buildingBlocked[idx] = 1;
+        } else {
+          // Spacious 10x10 raised upper temple platform where units fight up top
+          tiles[idx] = 5;
+          blocked[idx] = 0;
+          buildingBlocked[idx] = 0;
+        }
+      }
+    }
+    // Four broad 4-tile-wide stone stairways going out in N, S, W, E directions
+    for (let s = 40; s <= 43; s++) {
+      for (let d = 33; d <= 37; d++) {
+        // North stairs
+        const nIdx = d * tilesCount + s;
+        tiles[nIdx] = 6;
+        blocked[nIdx] = 0;
+        buildingBlocked[nIdx] = 1;
+        // South stairs
+        const sIdx = (83 - d) * tilesCount + s;
+        tiles[sIdx] = 6;
+        blocked[sIdx] = 0;
+        buildingBlocked[sIdx] = 1;
+        // West stairs
+        const wIdx = s * tilesCount + d;
+        tiles[wIdx] = 6;
+        blocked[wIdx] = 0;
+        buildingBlocked[wIdx] = 1;
+        // East stairs
+        const eIdx = s * tilesCount + (83 - d);
+        tiles[eIdx] = 6;
+        blocked[eIdx] = 0;
+        buildingBlocked[eIdx] = 1;
+      }
+    }
+  }
+
   const starts: Record<PlayerSlot, { tx: number; ty: number }> = {
     0: { tx: startCorner, ty: tilesCount - startCorner - 3 }, // Bottom-Left
     1: { tx: tilesCount - startCorner - 3, ty: startCorner }, // Top-Right
@@ -888,11 +972,11 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
         else if (h % 13 === 2) kind = 'mushrooms';
         else if (nearRock && h % 5 === 3) kind = 'fallen_log';
       } else if (mapId === 'ruined_grove') {
-        if (h % 5 === 1) kind = 'ruin_stone';
-        else if (h % 7 === 3) kind = 'ruin_pillar';
-        else if (h % 11 === 2) kind = 'mushrooms';
-        else if (nearRock && h % 6 === 0) kind = 'fallen_log';
-        else if (h % 15 === 4) kind = 'wildflowers';
+        if (h % 23 === 1) kind = 'ruin_stone';
+        else if (h % 29 === 3) kind = 'ruin_pillar';
+        else if (h % 19 === 2) kind = 'mushrooms';
+        else if (nearRock && h % 14 === 0) kind = 'fallen_log';
+        else if (h % 21 === 4) kind = 'wildflowers';
       } else if (mapId === 'crimson_quarry' || mapId === 'canyon_pass') {
         if (h % 7 === 1) kind = 'quarry_slate';
         else if (h % 19 === 2) kind = 'ruin_stone';
@@ -912,10 +996,25 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
         else if (h % 17 === 4) kind = 'mushrooms';
       }
 
+      if (mapId === 'sunken_swamp' && tx >= 46 && tx <= 49 && ty >= 46 && ty <= 49) {
+        continue;
+      }
+
       if (kind) {
         props.push({ x: wx, y: wy, kind, rot, scale, variant });
       }
     }
+  }
+
+  if (mapId === 'sunken_swamp') {
+    props.push({
+      x: 48 * TILE_SIZE,
+      y: 48 * TILE_SIZE,
+      kind: 'swamp_tree',
+      rot: 0,
+      scale: 1,
+      variant: 0,
+    });
   }
 
   // Clover Bowl: scatter rich 4-leaf clovers across the grassy meadows & center sanctuary island
@@ -942,22 +1041,22 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     }
   }
 
-  // Four Falls: 4 cliffside waterfalls where the cardinal rivers meet the map edge
+  // Four Falls: 4 cliffside waterfalls along the map border pouring inward into the 4 rivers
   const waterfalls: MapWaterfall[] = [];
   if (mapId === 'split_isle') {
     waterfalls.push(
-      { x: 36 * TILE_SIZE, y: 1.35 * TILE_SIZE, dir: 'n', width: 4.3 * TILE_SIZE },
-      { x: (tilesCount - 1.35) * TILE_SIZE, y: 36 * TILE_SIZE, dir: 'e', width: 4.3 * TILE_SIZE },
-      { x: 36 * TILE_SIZE, y: (tilesCount - 1.35) * TILE_SIZE, dir: 's', width: 4.3 * TILE_SIZE },
-      { x: 1.35 * TILE_SIZE, y: 36 * TILE_SIZE, dir: 'w', width: 4.3 * TILE_SIZE }
+      { x: 36 * TILE_SIZE, y: 1.05 * TILE_SIZE, dir: 'n', width: 4.3 * TILE_SIZE },
+      { x: (tilesCount - 1.05) * TILE_SIZE, y: 36 * TILE_SIZE, dir: 'e', width: 4.3 * TILE_SIZE },
+      { x: 36 * TILE_SIZE, y: (tilesCount - 1.05) * TILE_SIZE, dir: 's', width: 4.3 * TILE_SIZE },
+      { x: 1.05 * TILE_SIZE, y: 36 * TILE_SIZE, dir: 'w', width: 4.3 * TILE_SIZE }
     );
   }
 
-  // Mossy Ruins: destructible 2x2 mossy stone ruin barriers that block movement & building until destroyed
+  // Mossy Ruins: destructible 2x2 broken pillars & mossy rock structures blocking movement & building until destroyed
   const obstacles: MapObstacle[] = [];
   if (mapId === 'ruined_grove') {
     let nextObsId = 900001;
-    const addMossyRuinRot4 = (tx: number, ty: number, tileWidth = 2, tileHeight = 2) => {
+    const addMossyRuinRot4 = (tx: number, ty: number, tileWidth = 2, tileHeight = 2, forcedVariant?: number) => {
       const c1 = rot4Coords(tx, ty);
       const c2 = rot4Coords(tx + tileWidth - 1, ty + tileHeight - 1);
       for (let q = 0; q < 4; q++) {
@@ -969,6 +1068,11 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
             const cx = rtx + dx;
             const cy = rty + dy;
             if (cx <= 2 || cy <= 2 || cx >= tilesCount - 3 || cy >= tilesCount - 3) {
+              valid = false;
+              break;
+            }
+            // Keep clear of central temple ramparts & stairs (32..51)
+            if (cx >= 32 && cx <= 51 && cy >= 32 && cy <= 51) {
               valid = false;
               break;
             }
@@ -1010,56 +1114,104 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
           y: (rty + tileHeight / 2) * TILE_SIZE,
           hp: 360,
           maxHp: 360,
-          variant: (rtx * 3 + rty * 5) % 4,
+          variant: forcedVariant ?? ((rtx * 3 + rty * 5 + q) % 4),
           hitFlashTimer: 0,
         });
       }
     };
 
-    // Courtyard gate barriers & prime buildable ruin pads
-    addMossyRuinRot4(28, 19, 2, 2);
-    addMossyRuinRot4(19, 28, 2, 2);
-    addMossyRuinRot4(35, 20, 2, 2);
-    addMossyRuinRot4(34, 38, 2, 2);
+    // Destructible broken temple pillars, collapsed rock walls, and runed obelisks across courtyard plazas
+    addMossyRuinRot4(30, 19, 2, 2, 0);
+    addMossyRuinRot4(19, 30, 2, 2, 1);
+    addMossyRuinRot4(35, 16, 2, 2, 2);
+    addMossyRuinRot4(16, 35, 2, 2, 3);
+    addMossyRuinRot4(30, 36, 2, 2, 0);
   }
 
-  // Thorn Maze: ground-damaging razor thorn patches scattered along maze corridors & choke flanks
+  // Thorn Maze: impassable sharpened brown stake barriers placed directly against rock walls
   const hazards: MapHazard[] = [];
   if (mapId === 'thorn_maze') {
     let nextHazardId = 1;
-    const addThornRot4 = (tx: number, ty: number, radius = 22) => {
-      for (const [rtx, rty] of rot4Coords(tx, ty)) {
-        if (rtx <= 2 || rty <= 2 || rtx >= tilesCount - 3 || rty >= tilesCount - 3) continue;
-        const idx = rty * tilesCount + rtx;
-        if ((tiles[idx] !== 0 && tiles[idx] !== 1) || blocked[idx] || hasAdjacentTile(rtx, rty, 3)) continue;
-        const tooCloseStart = Object.values(starts).some(
-          (s) => Math.hypot(rtx - (s.tx + 1.5), rty - (s.ty + 1.5)) < 6.5
-        );
-        if (tooCloseStart) continue;
-        const tooCloseBerry = resources.some((r) => Math.hypot(rtx - r.tx, rty - r.ty) < 3.6);
-        if (tooCloseBerry) continue;
-        const wx = (rtx + 0.5) * TILE_SIZE;
-        const wy = (rty + 0.5) * TILE_SIZE;
-        if (hazards.some((hz) => Math.hypot(hz.x - wx, hz.y - wy) < TILE_SIZE * 2.4)) continue;
-        hazards.push({
-          id: nextHazardId++,
-          kind: 'thorn_patch',
-          x: wx,
-          y: wy,
-          radius,
-          variant: (rtx + rty) % 4,
-        });
+    const isCardinalRock = (tx: number, ty: number) => {
+      const dirs: Array<[number, number]> = [
+        [0, -1],
+        [0, 1],
+        [-1, 0],
+        [1, 0],
+      ];
+      for (const [dx, dy] of dirs) {
+        const nx = tx + dx;
+        const ny = ty + dy;
+        if (nx >= 0 && ny >= 0 && nx < tilesCount && ny < tilesCount) {
+          if (tiles[ny * tilesCount + nx] === 2) return true;
+        }
       }
+      return false;
+    };
+    const isFreeToPass = (tx: number, ty: number) => {
+      if (tx <= 2 || ty <= 2 || tx >= tilesCount - 3 || ty >= tilesCount - 3) return false;
+      const idx = ty * tilesCount + tx;
+      return (tiles[idx] === 0 || tiles[idx] === 1) && !blocked[idx];
     };
 
-    addThornRot4(15, 19, 22);
-    addThornRot4(19, 15, 22);
-    addThornRot4(30, 19, 23);
-    addThornRot4(19, 30, 23);
-    addThornRot4(45, 14, 22);
-    addThornRot4(45, 27, 23);
-    addThornRot4(27, 44, 22);
-    addThornRot4(42, 42, 24);
+    const tryPlaceRockStake = (rtx: number, rty: number) => {
+      if (!isFreeToPass(rtx, rty)) return false;
+      if (hasAdjacentTile(rtx, rty, 3)) return false;
+      if (!isCardinalRock(rtx, rty)) return false;
+      // Verify wide open room on non-rock side so we never choke corridors
+      const clearNeighbors =
+        (isFreeToPass(rtx + 1, rty) ? 1 : 0) +
+        (isFreeToPass(rtx - 1, rty) ? 1 : 0) +
+        (isFreeToPass(rtx, rty + 1) ? 1 : 0) +
+        (isFreeToPass(rtx, rty - 1) ? 1 : 0);
+      if (clearNeighbors < 2) return false;
+
+      const tooCloseStart = Object.values(starts).some(
+        (s) => Math.hypot(rtx - (s.tx + 1.5), rty - (s.ty + 1.5)) < 6.5
+      );
+      if (tooCloseStart) return false;
+      const tooCloseBerry = resources.some((r) => Math.hypot(rtx - r.tx, rty - r.ty) < 3.4);
+      if (tooCloseBerry) return false;
+
+      const wx = (rtx + 0.5) * TILE_SIZE;
+      const wy = (rty + 0.5) * TILE_SIZE;
+      if (hazards.some((hz) => Math.hypot(hz.x - wx, hz.y - wy) < TILE_SIZE * 1.9)) return false;
+
+      const idx = rty * tilesCount + rtx;
+      blocked[idx] = 1;
+      buildingBlocked[idx] = 1;
+      hazards.push({
+        id: nextHazardId++,
+        kind: 'thorn_patch',
+        x: wx,
+        y: wy,
+        radius: 19,
+        variant: (rtx * 3 + rty * 7) % 4,
+      });
+      return true;
+    };
+
+    // Place deterministic rock-hugging brown stake lines along the maze corridors & inner monolith
+    for (let ty = 4; ty < 48; ty++) {
+      for (let tx = 4; tx < 48; tx++) {
+        if (Math.max(Math.abs(tx - 47.5), Math.abs(ty - 47.5)) < 3) continue;
+        const h = hashTile(tx * 17 + 3, ty * 31 + 11);
+        if (h % 9 !== 0) continue;
+        for (const [rtx, rty] of rot4Coords(tx, ty)) {
+          tryPlaceRockStake(rtx, rty);
+        }
+      }
+    }
+    // Frame the central monolith corners with sharp brown stakes against the rock
+    for (const [cx, cy] of [
+      [44, 47],
+      [47, 44],
+      [45, 45],
+    ]) {
+      for (const [rtx, rty] of rot4Coords(cx, cy)) {
+        tryPlaceRockStake(rtx, rty);
+      }
+    }
   }
 
   return {

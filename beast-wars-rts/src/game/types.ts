@@ -205,7 +205,8 @@ export type MapPropKind =
   | 'mushrooms'
   | 'quarry_slate'
   | 'puddle'
-  | 'clover_4leaf';
+  | 'clover_4leaf'
+  | 'swamp_tree';
 
 export interface MapProp {
   x: number;
@@ -268,6 +269,7 @@ export interface Unit {
   poisonTimer: number;
   poisonDps: number;
   poisonSourceOwner: PlayerSlot | null;
+  poisonSourceUnitId?: number;
   slowTimer: number;
   slowFactor?: number;
   order: UnitOrderType;
@@ -356,6 +358,7 @@ export interface Unit {
   hitFlashTimer: number;
   shieldFlashTimer: number;
   kills: number;
+  isVeteran?: boolean;
   path: { x: number; y: number }[];
   pathTimer: number;
   stuckTimer?: number;

@@ -6,6 +6,8 @@ import {
   canUnitBoardElephant,
   canUnitDefHitAir,
   HQ_MAX_WORKERS,
+  isFinalBossUnit,
+  isVeteranUnit,
   RACES,
   UNIT_DEFS,
   UPGRADE_DEFS,
@@ -2976,7 +2978,8 @@ export class GameSimulation {
               };
             }).sort((a, b) => a.ang - b.ang);
             const roarMult = u.roarBuffTimer > 0 ? 1.25 : 1;
-            const quillDmg = Math.round(def.attackDamage * this.getPackBondMultiplier(u) * roarMult);
+            const vetMult = this.getVeteranDamageMultiplier(u);
+            const quillDmg = Math.round(def.attackDamage * this.getPackBondMultiplier(u) * roarMult * vetMult);
             const burstDist = 185;
             for (let idx = 0; idx < chosenAngles.length; idx++) {
               const ang = chosenAngles[idx];
@@ -3801,7 +3804,7 @@ export class GameSimulation {
           );
         }
         if (u.hp <= 0) {
-          this.killUnit(u, u.poisonSourceOwner);
+          this.killUnit(u, u.poisonSourceOwner, u.poisonSourceUnitId);
           continue;
         }
       }
@@ -4018,6 +4021,8 @@ export class GameSimulation {
             poisonDps += 4;
           } else if (u.defId === 'm_wolf' && (pUp['m_fangs'] ?? 0) > 0) dmg += 3;
           else if (u.defId === 'm_elephant' && (pUp['m_howdah'] ?? 0) > 0) splash += 18;
+          const vetMult = this.getVeteranDamageMultiplier(u);
+          if (vetMult > 1) dmg = Math.round(dmg * vetMult);
 
           const towerRange = this.getUnitAttackRange(u, def) + 72;
           const canAir = canUnitDefHitAir(def);
@@ -4491,6 +4496,8 @@ export class GameSimulation {
             u.facing = Math.atan2(target.y - u.y, target.x - u.x);
             let pounceDmg = Math.round(def.attackDamage * 2);
             if (u.roarBuffTimer > 0) pounceDmg = Math.round(pounceDmg * 1.25);
+            const vetMult = this.getVeteranDamageMultiplier(u);
+            if (vetMult > 1) pounceDmg = Math.round(pounceDmg * vetMult);
             this.applyDamageToEntity(
               target.id,
               pounceDmg,
@@ -6634,6 +6641,11 @@ export class GameSimulation {
       splash += 18;
     }
 
+    const vetMult = this.getVeteranDamageMultiplier(u);
+    if (vetMult > 1) {
+      dmg = Math.round(dmg * vetMult);
+    }
+
     const targetEntity = this.getEntityById(target.id);
     const isExplicitSelfTarget = Boolean(
       targetEntity &&
@@ -6645,7 +6657,7 @@ export class GameSimulation {
 
     if (def.isKamikaze) {
       this.applyDamageToEntity(target.id, dmg, 0, 0, u.owner, u.id, true, 0, 0.55, isExplicitSelfTarget);
-      const splashDmg = 20 + ((pUpgrades['i_venom'] ?? 0) > 0 ? 20 : 0);
+      const splashDmg = Math.round((20 + ((pUpgrades['i_venom'] ?? 0) > 0 ? 20 : 0)) * vetMult);
       this.applySplashDamage(u.owner, target.x, target.y, splash || 56, splashDmg, 0, 0, 1, u.id);
       this.pushParticleAt(u.x, u.y, {
         x: u.x,
@@ -7109,7 +7121,9 @@ export class GameSimulation {
     }
 
     const wp = u.path[0];
-    if (wp && Math.hypot(wp.x - u.x, wp.y - u.y) < 14) {
+    const isFinalBlockedApproach =
+      u.path.length === 1 && this.isTileBlockedAtWorld(gx, gy, canSwim, rockOnly, u.owner, minGateWidth);
+    if (wp && Math.hypot(wp.x - u.x, wp.y - u.y) < (isFinalBlockedApproach ? 5 : 14)) {
       u.path.shift();
     }
     if (u.path.length === 0 && this.isTileBlockedAtWorld(gx, gy, canSwim, rockOnly, u.owner, minGateWidth)) {
@@ -8434,9 +8448,22 @@ export class GameSimulation {
       const def = UNIT_DEFS[u.defId];
       if (!def || this.isUnitAirborne(u, def)) continue;
 
+      const { tRadius } = this.getUnitCollisionRadii(def.size, u.defId);
+      const touchMargin = Math.max(tRadius + 14, def.size * 1.1, 20);
       let touching = false;
       for (const hz of hazards) {
-        if (Math.hypot(u.x - hz.x, u.y - hz.y) <= hz.radius + def.size * 0.42) {
+        const htx = Math.floor(hz.x / TILE_SIZE);
+        const hty = Math.floor(hz.y / TILE_SIZE);
+        const left = htx * TILE_SIZE;
+        const right = (htx + 1) * TILE_SIZE;
+        const top = hty * TILE_SIZE;
+        const bottom = (hty + 1) * TILE_SIZE;
+        const cx = Math.max(left, Math.min(right, u.x));
+        const cy = Math.max(top, Math.min(bottom, u.y));
+        if (
+          Math.hypot(u.x - cx, u.y - cy) <= touchMargin ||
+          Math.hypot(u.x - hz.x, u.y - hz.y) <= hz.radius + def.size * 0.95
+        ) {
           touching = true;
           break;
         }
@@ -8671,6 +8698,7 @@ export class GameSimulation {
         u.poisonTimer = Math.max(u.poisonTimer, poisonDuration);
         u.poisonDps = Math.max(u.poisonDps, poisonDps);
         u.poisonSourceOwner = attackerOwner;
+        u.poisonSourceUnitId = attackerUnitId;
       }
 
       if (slowDuration > 0) {
@@ -8803,7 +8831,50 @@ export class GameSimulation {
     }
     if (killerUnitId && (killerOwner === null || !this.areAllies(killerOwner, u.owner))) {
       const ku = this.units.find((x) => x.id === killerUnitId);
-      if (ku) ku.kills++;
+      if (ku) {
+        ku.kills++;
+        if (ku.hp > 0 && !ku.isVeteran && isVeteranUnit(ku.defId, ku.kills)) {
+          ku.isVeteran = true;
+          const bonusHp = Math.max(1, Math.round(ku.maxHp * 0.15));
+          ku.maxHp += bonusHp;
+          ku.hp = Math.min(ku.maxHp, ku.hp + bonusHp);
+          this.pushFloatingText({
+            x: ku.x,
+            y: ku.y - 22,
+            text: `VETERAN! +${bonusHp} HP`,
+            color: '#fde047',
+            life: 1.3,
+            maxLife: 1.3,
+          });
+          this.pushParticleAt(ku.x, ku.y, {
+            x: ku.x,
+            y: ku.y,
+            vx: 0,
+            vy: 0,
+            size: 28,
+            color: '#facc15',
+            alpha: 0.95,
+            life: 0.45,
+            maxLife: 0.45,
+            kind: 'ring',
+          });
+          for (let k = 0; k < 8; k++) {
+            const ang = (k / 8) * Math.PI * 2;
+            this.pushParticleAt(ku.x, ku.y, {
+              x: ku.x,
+              y: ku.y - 6,
+              vx: Math.cos(ang) * 42,
+              vy: Math.sin(ang) * 28 - 22,
+              size: 3.2,
+              color: k % 2 === 0 ? '#fef08a' : '#f59e0b',
+              alpha: 1,
+              life: 0.45,
+              maxLife: 0.45,
+              kind: 'spark',
+            });
+          }
+        }
+      }
     }
 
     const uDef = UNIT_DEFS[u.defId];
@@ -9594,7 +9665,11 @@ export class GameSimulation {
   }
 
   private isFinalUnit(defId: string): boolean {
-    return defId === 'i_queen' || defId === 'r_trex' || defId === 'm_mammoth';
+    return isFinalBossUnit(defId);
+  }
+
+  private getVeteranDamageMultiplier(u: Unit): number {
+    return u.isVeteran || isVeteranUnit(u.defId, u.kills) ? 1.15 : 1;
   }
 
   private countActiveOrQueuedFinalUnits(owner: PlayerSlot, defId: string, excludeMonumentId?: number): number {
@@ -9776,7 +9851,7 @@ export class GameSimulation {
         const gy = ty + dy;
         const idx = gy * this.mapTiles + gx;
         const tile = this.map.tiles[idx];
-        if (tile === 2 || tile === 3 || tile === 4) {
+        if (tile === 2 || tile === 3 || tile === 4 || tile === 6) {
           return { valid: false, reason: 'Silk Tent needs clear open ground' };
         }
       }
