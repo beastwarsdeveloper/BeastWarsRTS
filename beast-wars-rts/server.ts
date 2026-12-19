@@ -145,9 +145,6 @@ interface StoredProfile {
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
-const UPSTASH_URL = process.env.UPSTASH_REDIS_REST_URL;
-const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
-const REDIS_PROFILES_KEY = 'beast_wars_profiles';
 const profiles = new Map<string, StoredProfile>();
 let saveProfilesTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -176,60 +173,41 @@ function verifySecret(secret: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function applyRawProfilesObject(parsed: Record<string, StoredProfile>): void {
-  const entries = Object.entries(parsed).sort(([, a], [, b]) => {
-    const eloDiff = (Number(b?.elo) || 0) - (Number(a?.elo) || 0);
-    if (eloDiff !== 0) return eloDiff;
-    return (Number(a?.updatedAt) || 0) - (Number(b?.updatedAt) || 0);
-  });
-  const seenNames = new Set<string>();
-  let deduped = false;
-  for (const [id, entry] of entries) {
-    if (!entry || typeof entry.secretHash !== 'string') continue;
-    let resolvedName = sanitizeName(entry.name, 'Commander');
-    if (seenNames.has(normalizeNameKey(resolvedName))) {
-      resolvedName = assignUniqueFallbackName(resolvedName, id);
-      deduped = true;
-    }
-    seenNames.add(normalizeNameKey(resolvedName));
-    profiles.set(id, {
-      profileId: id,
-      secretHash: entry.secretHash,
-      name: resolvedName,
-      elo: typeof entry.elo === 'number' && Number.isFinite(entry.elo) ? Math.max(0, Math.round(entry.elo)) : 0,
-      onlineWins: typeof entry.onlineWins === 'number' ? Math.max(0, Math.floor(entry.onlineWins)) : 0,
-      onlineLosses: typeof entry.onlineLosses === 'number' ? Math.max(0, Math.floor(entry.onlineLosses)) : 0,
-      onlineFactionWins: normalizeFactionRecord(entry.onlineFactionWins),
-      onlineFactionGames: normalizeFactionRecord(entry.onlineFactionGames),
-      updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
-    });
-  }
-  if (deduped) {
-    scheduleSaveProfiles();
-  }
-}
-
-async function loadProfilesFromDisk(): Promise<void> {
+function loadProfilesFromDisk(): void {
   try {
-    if (UPSTASH_URL && UPSTASH_TOKEN) {
-      const res = await fetch(`${UPSTASH_URL}/get/${REDIS_PROFILES_KEY}`, {
-        headers: { Authorization: `Bearer ${UPSTASH_TOKEN}` },
-      });
-      const json = (await res.json()) as { result?: string | null };
-      if (json.result) {
-        const parsed = JSON.parse(json.result) as Record<string, StoredProfile>;
-        if (parsed && typeof parsed === 'object') {
-          applyRawProfilesObject(parsed);
-          console.log(`Loaded ${profiles.size} profiles from Upstash Redis.`);
-          return;
-        }
-      }
-    }
     if (!fs.existsSync(PROFILES_FILE)) return;
     const raw = fs.readFileSync(PROFILES_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Record<string, StoredProfile>;
-    if (parsed && typeof parsed === 'object') {
-      applyRawProfilesObject(parsed);
+    if (!parsed || typeof parsed !== 'object') return;
+    const entries = Object.entries(parsed).sort(([, a], [, b]) => {
+      const eloDiff = (Number(b?.elo) || 0) - (Number(a?.elo) || 0);
+      if (eloDiff !== 0) return eloDiff;
+      return (Number(a?.updatedAt) || 0) - (Number(b?.updatedAt) || 0);
+    });
+    const seenNames = new Set<string>();
+    let deduped = false;
+    for (const [id, entry] of entries) {
+      if (!entry || typeof entry.secretHash !== 'string') continue;
+      let resolvedName = sanitizeName(entry.name, 'Commander');
+      if (seenNames.has(normalizeNameKey(resolvedName))) {
+        resolvedName = assignUniqueFallbackName(resolvedName, id);
+        deduped = true;
+      }
+      seenNames.add(normalizeNameKey(resolvedName));
+      profiles.set(id, {
+        profileId: id,
+        secretHash: entry.secretHash,
+        name: resolvedName,
+        elo: typeof entry.elo === 'number' && Number.isFinite(entry.elo) ? Math.max(0, Math.round(entry.elo)) : 0,
+        onlineWins: typeof entry.onlineWins === 'number' ? Math.max(0, Math.floor(entry.onlineWins)) : 0,
+        onlineLosses: typeof entry.onlineLosses === 'number' ? Math.max(0, Math.floor(entry.onlineLosses)) : 0,
+        onlineFactionWins: normalizeFactionRecord(entry.onlineFactionWins),
+        onlineFactionGames: normalizeFactionRecord(entry.onlineFactionGames),
+        updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
+      });
+    }
+    if (deduped) {
+      scheduleSaveProfiles();
     }
   } catch (err) {
     console.error('Failed to load profiles:', err);
@@ -238,33 +216,18 @@ async function loadProfilesFromDisk(): Promise<void> {
 
 function writeProfilesNow(): void {
   try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
     const obj: Record<string, StoredProfile> = {};
     for (const [id, prof] of profiles.entries()) {
       obj[id] = prof;
     }
-    const serialized = JSON.stringify(obj);
-
-    if (UPSTASH_URL && UPSTASH_TOKEN) {
-      fetch(`${UPSTASH_URL}/set/${REDIS_PROFILES_KEY}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${UPSTASH_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: serialized,
-      }).catch((err) => console.error('Failed to sync profiles to Upstash:', err));
-    }
-
-    fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmpFile = `${PROFILES_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, serialized, 'utf8');
+    fs.writeFileSync(tmpFile, JSON.stringify(obj), 'utf8');
     fs.renameSync(tmpFile, PROFILES_FILE);
   } catch (err) {
     console.error('Failed to persist profiles:', err);
   }
 }
-
-
 
 function scheduleSaveProfiles(): void {
   if (saveProfilesTimer) return;
@@ -1974,10 +1937,67 @@ function handleMessage(ws: WebSocket, raw: string): void {
   }
 }
 
+const ALLOWED_EXACT_ORIGINS = new Set<string>([
+  'https://clawandcolony.com',
+  'https://www.clawandcolony.com',
+]);
+
+if (process.env.APP_URL) {
+  try {
+    ALLOWED_EXACT_ORIGINS.add(new URL(process.env.APP_URL).origin);
+  } catch {
+    // Ignore malformed APP_URL
+  }
+}
+
+function getRequestHost(headers: http.IncomingHttpHeaders): string {
+  const forwarded = headers['x-forwarded-host'];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded || headers.host || '';
+  return raw.split(',')[0].trim().toLowerCase();
+}
+
+function isAllowedOrigin(origin: string | undefined, hostHeader: string): boolean {
+  if (!origin) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (ALLOWED_EXACT_ORIGINS.has(parsed.origin)) return true;
+  if (hostHeader && parsed.host.toLowerCase() === hostHeader) return true;
+  const hostname = parsed.hostname.toLowerCase();
+  if (parsed.protocol === 'https:' && hostname.endsWith('.run.app')) return true;
+  if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
+  return false;
+}
+
 async function startServer() {
-  await loadProfilesFromDisk();
+  loadProfilesFromDisk();
   const app = express();
   app.use(express.json());
+
+  app.use('/api', (req, res, next) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const allowed = isAllowedOrigin(origin, getRequestHost(req.headers));
+    if (origin) {
+      res.setHeader('Vary', 'Origin');
+      if (allowed) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      } else if (req.method === 'OPTIONS') {
+        res.status(403).end();
+        return;
+      }
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -2008,6 +2028,12 @@ async function startServer() {
   server.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
     if (pathname === '/ws') {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+      if (!isAllowedOrigin(origin, getRequestHost(req.headers))) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => {
         wss.emit('connection', ws, req);
       });
@@ -2050,6 +2076,11 @@ async function startServer() {
           next(err);
         }
       });
+    }
+
+    const aistudioAssetsDir = path.resolve(process.cwd(), 'public', 'assets', 'aistudio');
+    if (fs.existsSync(aistudioAssetsDir)) {
+      app.use('/assets/aistudio', express.static(aistudioAssetsDir, { acceptRanges: true }));
     }
 
     app.use(vite.middlewares);
@@ -2147,7 +2178,7 @@ async function startServer() {
   }, 60000);
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Beast Wars RTS server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Claw and Colony server listening on http://0.0.0.0:${PORT}`);
   });
 
   const flushAndExit = () => {

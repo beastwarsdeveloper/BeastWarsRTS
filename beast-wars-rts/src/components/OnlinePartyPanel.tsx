@@ -135,6 +135,9 @@ export const OnlinePartyPanel: React.FC<OnlinePartyPanelProps> = ({
             <p className="text-xs sm:text-sm text-[#e7dcc0]">
               Waiting for online opponents to join the {quickMatch.mode} queue.
             </p>
+            <p className="text-[11px] sm:text-xs text-amber-300/90 max-w-md mx-auto pt-0.5">
+              This is a new game, so don&apos;t expect to queue up into an online match very fast, if at all.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-data text-[#cbbd9b] bg-[#120e08] border border-[#4a3c22] rounded-lg px-4 py-2">
@@ -575,6 +578,10 @@ export const OnlinePartyPanel: React.FC<OnlinePartyPanelProps> = ({
                 Queue against random online opponents, then vote on a map together.
               </div>
             </div>
+          </div>
+
+          <div className="rounded-lg bg-amber-950/50 border border-amber-600/50 px-3 py-2 text-xs text-amber-200 leading-relaxed">
+            This is a new game — please don&apos;t expect to queue up into an online match very fast, if at all. For an instant match, invite a friend with a Party Code or play Solo Skirmish.
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

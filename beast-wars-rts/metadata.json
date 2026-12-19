@@ -1,6 +1,6 @@
 {
-  "name": "Tri-Dominion: Pixel RTS",
-  "description": "A StarCraft-inspired 3-taxon pixel-art real-time strategy game featuring Mammals, Reptiles, and Insects.",
+  "name": "Claw and Colony",
+  "description": "Command the armored Mammals, shielded venomous Reptiles, or swarming Insects in Claw and Colony, a 3-taxon pixel-art real-time strategy skirmish.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

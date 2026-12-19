@@ -36,9 +36,9 @@ const MAP_TACTICAL_NOTES: Record<
   },
   thorn_maze: {
     difficulty: 'Tactical',
-    resources: '24 berry groves',
+    resources: '13 berry groves',
     summary:
-      'Expansive rock labyrinth lined with impassable brown briar stakes braced along cliff walls that wound ground units that brush past them.',
+      'Full rock labyrinth lined with thorny brown hedges. Wide passages fit every beast, each base sits behind a mini-maze, and every berry grove opens into a buildable clearing.',
   },
   sunken_swamp: {
     difficulty: 'Tactical',
@@ -243,6 +243,18 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
             ctx.fillStyle = '#263024';
             ctx.fillRect(px, py + cellH * 0.72, Math.ceil(cellW), Math.max(1.5, cellH * 0.28));
           }
+        }
+        if (mapId === 'thorn_maze') {
+          const topOpen = ty > 0 && map.tiles[(ty - 1) * mapTiles + tx] !== 2;
+          const botOpen = ty < mapTiles - 1 && map.tiles[(ty + 1) * mapTiles + tx] !== 2;
+          const leftOpen = tx > 0 && map.tiles[ty * mapTiles + (tx - 1)] !== 2;
+          const rightOpen = tx < mapTiles - 1 && map.tiles[ty * mapTiles + (tx + 1)] !== 2;
+          const edgeW = Math.max(1, detailed ? cellW * 0.34 : cellW * 0.38);
+          ctx.fillStyle = '#6b3e1f';
+          if (topOpen) ctx.fillRect(px, py - edgeW * 0.35, Math.ceil(cellW), edgeW);
+          if (botOpen) ctx.fillRect(px, py + cellH - edgeW * 0.65, Math.ceil(cellW), edgeW);
+          if (leftOpen) ctx.fillRect(px - edgeW * 0.35, py, edgeW, Math.ceil(cellH));
+          if (rightOpen) ctx.fillRect(px + cellW - edgeW * 0.65, py, edgeW, Math.ceil(cellH));
         }
       }
     }

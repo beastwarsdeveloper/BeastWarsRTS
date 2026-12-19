@@ -59,7 +59,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const isDefeat = hud.phase === 'DEFEAT';
   const hasAllies = hud.rivals.some((r) => r.team === hud.myTeam);
   const title = isVictory
-    ? hasAllies || hud.winnerTeam != null
+    ? hud.isTutorial
+      ? 'Tutorial Complete!'
+      : hasAllies || hud.winnerTeam != null
       ? `Victory! (Team ${hud.winnerTeam ?? hud.myTeam})`
       : 'Victory!'
     : isDefeat
@@ -82,6 +84,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         <div className="text-xs text-[#cbbd9b] mt-1.5 font-data leading-relaxed">
           {hud.isSandbox ? (
             <>Sandbox · {formatDuration(hud.timeElapsed)}</>
+          ) : hud.isTutorial ? (
+            <>Interactive Tutorial · Green Meadow · {formatDuration(hud.timeElapsed)}</>
           ) : (
             <>
               <span style={{ color: PLAYER_COLORS[hud.mySlot].lightHex }}>
@@ -167,7 +171,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         {(isVictory || isDefeat) && (
           <div className="mt-4 bw-slot rounded-xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="text-xs text-[#e7d8b1] text-center sm:text-left leading-relaxed">
-              Enjoying Beast Wars RTS? If{' '}
+              Enjoying Claw and Colony? If{' '}
               <span className="font-data font-bold text-[#fbd85d]">$500</span> gets donated,{' '}
               <span className="font-semibold text-[#fbd85d]">2 more Taxa</span> will be released!
             </div>

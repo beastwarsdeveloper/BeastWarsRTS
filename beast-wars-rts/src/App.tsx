@@ -4,6 +4,7 @@ import { DescriptionModal } from './components/DescriptionModal';
 import { GameHud } from './components/GameHud';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { MatchModal } from './components/MatchModal';
+import { MobileNoticeBanner } from './components/MobileNoticeBanner';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleMode, TitleScreen } from './components/TitleScreen';
@@ -231,6 +232,7 @@ export default function App() {
     if (
       !hud.isOnline &&
       !hud.isSandbox &&
+      !hud.isTutorial &&
       !hud.isReplay &&
       (hud.phase === 'VICTORY' || hud.phase === 'DEFEAT') &&
       !soloOutcomeRecordedRef.current
@@ -238,7 +240,7 @@ export default function App() {
       soloOutcomeRecordedRef.current = true;
       setProfile((prev) => recordSoloMatchOutcome(prev, hud.playerRace, hud.phase === 'VICTORY'));
     }
-  }, [hud.phase, hud.isOnline, hud.isSandbox, hud.isReplay, hud.playerRace]);
+  }, [hud.phase, hud.isOnline, hud.isSandbox, hud.isTutorial, hud.isReplay, hud.playerRace]);
 
   useEffect(() => {
     if (engineRef.current) {
@@ -286,6 +288,15 @@ export default function App() {
   const handleStartSandbox = useCallback(() => {
     setShowGuide(false);
     engineRef.current?.startSandboxGame();
+  }, []);
+
+  const handleStartTutorial = useCallback(() => {
+    setShowGuide(false);
+    setShowSettings(false);
+    setShowProfile(false);
+    setShowLeaderboard(false);
+    setShowDescription(false);
+    engineRef.current?.startTutorialGame();
   }, []);
 
   const handlePause = useCallback(() => {
@@ -480,6 +491,8 @@ export default function App() {
             : undefined,
       }}
     >
+      <MobileNoticeBanner />
+
       {/* Isolated Full-Viewport Game Canvas */}
       <div className="absolute inset-0">
         <canvas ref={canvasRef} className="block w-full h-full" />
@@ -516,6 +529,7 @@ export default function App() {
             playerElo={profile.elo}
             onStart={handleStart}
             onStartSandbox={handleStartSandbox}
+            onStartTutorial={handleStartTutorial}
             partyName={partyName}
             party={party}
             partySlot={partySlot}
@@ -561,7 +575,9 @@ export default function App() {
           isPartyHost={isPartyHost}
           onResume={handleResume}
           onSurrender={handleSurrender}
-          onPlayAgain={hud.isSandbox ? handleStartSandbox : handleStart}
+          onPlayAgain={
+            hud.isSandbox ? handleStartSandbox : hud.isTutorial ? handleStartTutorial : handleStart
+          }
           onWatchReplay={() => engineRef.current?.startReplay()}
           onReturnToParty={handleReturnToParty}
           onMainMenu={handleMainMenu}

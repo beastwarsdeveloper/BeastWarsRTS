@@ -55,6 +55,7 @@ export interface SimMatchConfig {
   mapId: MapId;
   difficulty: Difficulty;
   isSandbox?: boolean;
+  isTutorial?: boolean;
   slots: Array<{
     slot: PlayerSlot;
     race: RaceId;
@@ -130,6 +131,7 @@ export class GameSimulation {
   public startCountdown = 0;
   public testMode = false;
   public isSandbox = false;
+  public isTutorial = false;
 
   private nextEntityId = 1;
   private creepTimer = 0;
@@ -155,6 +157,7 @@ export class GameSimulation {
     this.mapId = config.mapId;
     this.difficulty = config.difficulty;
     this.isSandbox = Boolean(config.isSandbox);
+    this.isTutorial = Boolean(config.isTutorial);
     this.map = this.isSandbox ? createSandboxMap() : createSkirmishMap(config.mapId);
     this.players = [];
     this.aiControllers = [];
@@ -176,7 +179,7 @@ export class GameSimulation {
     this.winnerSlot = null;
     this.winnerTeam = null;
     this.matchEnded = false;
-    this.startCountdown = this.isSandbox ? 0 : 3.0;
+    this.startCountdown = this.isSandbox || this.isTutorial ? 0 : 3.0;
     this.testMode = false;
 
     const tileTotal = this.mapTiles * this.mapTiles;
@@ -186,6 +189,9 @@ export class GameSimulation {
       if (this.isSandbox) {
         player.minerals = 99999;
         player.supplyCap = 9999;
+      } else if (this.isTutorial && s.slot === 0) {
+        // Double starting minerals in tutorial so player flows smoothly through build steps
+        player.minerals = 150;
       }
       this.players.push(player);
       if (this.isSandbox && !s.isHuman) {
@@ -217,28 +223,67 @@ export class GameSimulation {
     }
 
     if (!this.isSandbox) {
-      // Randomize starting corner assignment across all 4 symmetric corners
-      const corners = [
-        { ...this.map.starts[0] },
-        { ...this.map.starts[1] },
-        { ...this.map.starts[2] },
-        { ...this.map.starts[3] },
-      ];
-      for (let i = corners.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [corners[i], corners[j]] = [corners[j], corners[i]];
+      if (this.isTutorial) {
+        // Fixed tutorial corners: Player (0, mammals) = Top-Left, Enemy AI (1, insects) = Top-Right
+        const topLeft = { ...this.map.starts[2] };
+        const topRight = { ...this.map.starts[1] };
+        const bottomLeft = { ...this.map.starts[0] };
+        const bottomRight = { ...this.map.starts[3] };
+        this.map.starts = {
+          0: topLeft,
+          1: topRight,
+          2: bottomLeft,
+          3: bottomRight,
+        };
+      } else {
+        // Randomize starting corner assignment across all 4 symmetric corners
+        const corners = [
+          { ...this.map.starts[0] },
+          { ...this.map.starts[1] },
+          { ...this.map.starts[2] },
+          { ...this.map.starts[3] },
+        ];
+        for (let i = corners.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [corners[i], corners[j]] = [corners[j], corners[i]];
+        }
+        this.map.starts = {
+          0: corners[0],
+          1: corners[1],
+          2: corners[2],
+          3: corners[3],
+        };
       }
-      this.map.starts = {
-        0: corners[0],
-        1: corners[1],
-        2: corners[2],
-        3: corners[3],
-      };
 
       for (const p of this.players) {
         const st = this.map.starts[p.id];
         this.spawnInitialBase(p.id, p.race, st.tx, st.ty);
         this.recomputeSupply(p.id);
+      }
+
+      if (this.isTutorial) {
+        // Give the Insect AI a tiny defending garrison & half-HP Spawning Warren next to its HQ
+        const aiHq = this.buildings.find((b) => b.owner === 1 && BUILDING_DEFS[b.defId]?.isHq);
+        if (aiHq) {
+          const candidates = [
+            { tx: aiHq.tx - 3, ty: aiHq.ty + 1 },
+            { tx: aiHq.tx + 1, ty: aiHq.ty + 4 },
+            { tx: aiHq.tx - 3, ty: aiHq.ty + 3 },
+            { tx: aiHq.tx + 3, ty: aiHq.ty + 1 },
+          ];
+          for (const c of candidates) {
+            if (this.canPlaceBuildingAt(1, 'i_warren', c.tx, c.ty)) {
+              this.createBuildingEntity(1, 'i_warren', c.tx, c.ty, true);
+              break;
+            }
+          }
+          // Small defending garrison of 2 Soldier Ants around the enemy base
+          for (let i = 0; i < 2; i++) {
+            const pt = this.findFreeSpawnAroundBuilding(aiHq, Math.PI * 0.75 + i * 0.55, 10, false, false);
+            this.createUnitEntity(1, 'i_swarmer', pt.x, pt.y);
+          }
+          this.recomputeSupply(1);
+        }
       }
     }
 
@@ -523,6 +568,34 @@ export class GameSimulation {
     this.pushSoundForSlot(slot, { kind: 'buildComplete', race: p?.race ?? 'mammals' });
   }
 
+  public spawnTutorialRaidAnts(): number[] {
+    const playerHq = this.buildings.find((b) => b.owner === 0 && BUILDING_DEFS[b.defId]?.isHq);
+    const enemyHq = this.buildings.find((b) => b.owner === 1 && BUILDING_DEFS[b.defId]?.isHq);
+    if (!playerHq) return [];
+
+    // Spawn 2 Soldier Ants ~11-12 tiles east/southeast of player's base toward the enemy base so they arrive cleanly in frame
+    const dirX = enemyHq ? enemyHq.x - playerHq.x : 1;
+    const dirY = enemyHq ? enemyHq.y - playerHq.y : 0.25;
+    const dirLen = Math.max(1, Math.hypot(dirX, dirY));
+    const ux = dirX / dirLen;
+    const uy = dirY / dirLen;
+
+    const baseSpawnX = Math.max(TILE_SIZE * 2, Math.min(this.worldSize - TILE_SIZE * 2, playerHq.x + ux * 340));
+    const baseSpawnY = Math.max(TILE_SIZE * 2, Math.min(this.worldSize - TILE_SIZE * 2, playerHq.y + uy * 340 + 36));
+
+    const ids: number[] = [];
+    for (let i = 0; i < 2; i++) {
+      const ant = this.createUnitEntity(1, 'i_swarmer', baseSpawnX + i * 22, baseSpawnY + i * 18);
+      ant.order = 'attackMove';
+      ant.targetX = playerHq.x + 28;
+      ant.targetY = playerHq.y + 28;
+      ant.targetEntityId = null;
+      ids.push(ant.id);
+    }
+    this.recomputeSupply(1);
+    return ids;
+  }
+
   public update(dt: number): void {
     if (this.matchEnded) return;
     if (this.startCountdown > 0) {
@@ -549,6 +622,7 @@ export class GameSimulation {
     }
 
     for (const aiEntry of this.aiControllers) {
+      if (this.isTutorial) continue;
       const aiPlayer = this.getPlayer(aiEntry.slot);
       if (!aiPlayer || !aiPlayer.alive) continue;
       aiEntry.ctrl.update(dt, aiEntry.difficulty, aiPlayer, this.units, this.buildings, this.map.resources, {
@@ -3493,7 +3567,8 @@ export class GameSimulation {
           (ownerPlayer.upgrades['i_mass_prod'] ?? 0) > 0
             ? 1.25
             : 1.0;
-        const speedMult = this.testMode && b.owner === 0 ? 1000 : massProd;
+        const tutSpeed = this.isTutorial && b.owner === 0 ? 2.0 : 1.0;
+        const speedMult = this.testMode && b.owner === 0 ? 1000 : massProd * tutSpeed;
         b.queue[0].remainingTime -= dt * speedMult;
         while (b.queue.length > 0 && b.queue[0].remainingTime <= 0) {
           const item = b.queue.shift()!;
@@ -5758,7 +5833,8 @@ export class GameSimulation {
         u.vy = 0;
         u.isWorking = true;
         u.facing = Math.atan2(b.y - u.y, b.x - u.x);
-        const buildBoost = u.defId === 'm_beaver' ? 1.5 : def.isRepairer ? 1.5 : 1.0;
+        const baseBuildBoost = u.defId === 'm_beaver' ? 1.5 : def.isRepairer ? 1.5 : 1.0;
+        const buildBoost = baseBuildBoost * (this.isTutorial && u.owner === 0 ? 2.0 : 1.0);
         const prevProg = b.buildProgress;
         b.buildProgress = Math.min(1, b.buildProgress + (dt * buildBoost) / b.buildTime);
         const deltaProg = Math.max(0, b.buildProgress - prevProg);
@@ -6425,16 +6501,17 @@ export class GameSimulation {
         }
       } else {
         const p = this.getPlayer(u.owner);
+        const depositAmt = this.isTutorial && u.owner === 0 ? u.carryingAmount * 2 : u.carryingAmount;
         if (p) {
-          p.minerals += u.carryingAmount;
-          p.stats.berriesGathered += u.carryingAmount;
+          p.minerals += depositAmt;
+          p.stats.berriesGathered += depositAmt;
         }
-        if (u.carryingAmount > 0) {
+        if (depositAmt > 0) {
           this.pushFloatingText(
             {
               x: u.x,
               y: u.y - 16,
-              text: `+${u.carryingAmount}`,
+              text: `+${depositAmt}`,
               color: '#fef08a',
               life: 0.95,
               maxLife: 0.95,
@@ -9226,6 +9303,7 @@ export class GameSimulation {
     const stronger = def.race === 'reptiles' && ((p?.upgrades['r_stronger_skin'] ?? 0) > 0);
     const maxShield = Math.round(def.shield * (stronger ? 1.25 : 1.0));
     const maxHp = def.hp;
+    const tutHalfHp = this.isTutorial && owner !== 0;
 
     const b: Building = {
       id: this.nextEntityId++,
@@ -9237,7 +9315,11 @@ export class GameSimulation {
       x: cx,
       y: cy,
       orientation,
-      hp: isComplete ? maxHp : Math.max(30, Math.round(maxHp * (def.isTunnelMound ? 0.2 : 0.1))),
+      hp: isComplete
+        ? tutHalfHp
+          ? Math.max(1, Math.round(maxHp * 0.5))
+          : maxHp
+        : Math.max(30, Math.round(maxHp * (def.isTunnelMound ? 0.2 : 0.1))),
       maxHp,
       shield: isComplete ? maxShield : Math.round(maxShield * 0.1),
       maxShield,

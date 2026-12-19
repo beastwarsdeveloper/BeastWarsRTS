@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Eye, Heart, Play, ScrollText, Settings, Shuffle, Swords, Trophy, User, Users } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChevronDown, Eye, Heart, Pause, Play, ScrollText, Settings, Shuffle, Swords, Trophy, User, Users } from 'lucide-react';
 import heroBannerImg from '../assets/images/beast_wars_cover_art_1797359713072.jpg';
 import { MAPS, PLAYER_COLORS, RACES } from '../game/factions';
 import { PartyState, QuickMatchMode, QuickMatchState } from '../game/partyTypes';
@@ -35,6 +35,7 @@ interface TitleScreenProps {
   playerElo: number;
   onStart: () => void;
   onStartSandbox: () => void;
+  onStartTutorial: () => void;
   // Online Party & Quick Match props
   partyName: string;
   party: PartyState | null;
@@ -92,6 +93,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   playerElo,
   onStart,
   onStartSandbox,
+  onStartTutorial,
   partyName,
   party,
   partySlot,
@@ -115,7 +117,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 }) => {
   const [previewMapId, setPreviewMapId] = useState<MapId | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [isVideoPaused, setIsVideoPaused] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const menuSectionRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const activeTeams = teams.slice(0, rivalCount + 1);
   const hasOpposingTeams = new Set(activeTeams).size >= 2;
@@ -130,7 +135,45 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
+    if (mode !== 'home') return;
+    const v = videoRef.current;
+    if (!v) return;
+    // React does not reliably sync the muted HTML attribute on initial mount,
+    // which can cause browsers to block autoplay.
+    v.defaultMuted = true;
+    v.muted = true;
+    v.setAttribute('muted', '');
+    v.setAttribute('playsinline', '');
+    const tryPlay = () => {
+      const p = v.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => setIsVideoPaused(false)).catch(() => setIsVideoPaused(v.paused));
+      }
+    };
+    tryPlay();
+    v.addEventListener('loadeddata', tryPlay);
+    v.addEventListener('canplay', tryPlay);
+    return () => {
+      v.removeEventListener('loadeddata', tryPlay);
+      v.removeEventListener('canplay', tryPlay);
+    };
   }, [mode]);
+
+  const toggleVideoPlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.muted = true;
+      v.play().then(() => setIsVideoPaused(false)).catch(() => {});
+    } else {
+      v.pause();
+      setIsVideoPaused(true);
+    }
+  };
+
+  const scrollToButtons = () => {
+    menuSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   useEffect(() => {
     if ((mode !== 'solo' && mode !== 'sandbox') || previewMapId !== null) return;
@@ -156,9 +199,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div
         className={`w-full ${
           mode === 'home'
-            ? 'max-w-[960px] bw-panel rounded-2xl overflow-hidden relative shadow-[0_24px_60px_rgba(0,0,0,0.8)]'
-            : 'max-w-[1020px] bw-panel rounded-2xl px-5 py-6 md:px-9 md:py-8 relative'
-        } my-auto shrink-0`}
+            ? 'max-w-[1000px] bw-panel rounded-2xl overflow-hidden relative shadow-[0_24px_60px_rgba(0,0,0,0.8)] my-0'
+            : 'max-w-[1020px] bw-panel rounded-2xl px-5 py-6 md:px-9 md:py-8 relative my-auto'
+        } shrink-0`}
       >
         {/* Subtle brass corner framing */}
         <div className="pointer-events-none absolute top-2.5 left-2.5 z-20 w-4 h-4 border-t-2 border-l-2 border-[#fbd85d]/55" />
@@ -167,15 +210,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="pointer-events-none absolute bottom-2.5 right-2.5 z-20 w-4 h-4 border-b-2 border-r-2 border-[#fbd85d]/55" />
 
         {mode === 'home' ? (
-          <div className="relative w-full min-h-[540px] sm:min-h-[600px] md:min-h-[620px] flex flex-col justify-end bg-gradient-to-b from-[#1e2d17] via-[#171d10] to-[#100c07]">
-            {/* Full-bleed background art extending behind title, tagline & buttons */}
+          <div className="relative w-full flex flex-col bg-gradient-to-b from-[#1e2d17] via-[#171d10] to-[#100c07]">
+            {/* Full-bleed background art subtly framed behind both the video showcase & buttons */}
             {!heroImgFailed ? (
               <img
                 src={heroBannerImg}
-                alt="Beast Wars RTS — Wild animal armies clashing across sunlit valleys and ruins"
+                alt="Claw and Colony — Wild animal armies clashing across sunlit valleys and ruins"
                 referrerPolicy="no-referrer"
                 onError={() => setHeroImgFailed(true)}
-                className="pointer-events-none absolute inset-0 w-full h-full object-cover object-[50%_22%] select-none"
+                className="pointer-events-none absolute inset-0 w-full h-full object-cover object-[50%_22%] select-none opacity-45"
               />
             ) : (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-gradient-to-b from-[#233319] via-[#1a2213] to-[#100c07]">
@@ -183,32 +226,94 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             )}
 
-            {/* Vertical scrim: clear showcase above, legible contrast behind text & embedded buttons below */}
+            {/* Vertical scrim for crisp contrast */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  'linear-gradient(180deg, rgba(12,10,6,0.22) 0%, rgba(12,10,6,0.06) 28%, rgba(14,11,6,0.52) 56%, rgba(14,11,6,0.84) 76%, rgba(12,9,5,0.94) 100%)',
+                  'linear-gradient(180deg, rgba(12,10,6,0.58) 0%, rgba(12,10,6,0.42) 32%, rgba(14,11,6,0.78) 62%, rgba(12,9,5,0.95) 100%)',
               }}
             />
 
-            {/* Foreground title, tagline & embedded menu controls */}
-            <div className="relative z-10 px-5 pt-48 pb-7 sm:px-9 sm:pt-56 sm:pb-9 md:pt-60 flex flex-col items-center text-center gap-4">
-              <div className="space-y-2 max-w-2xl">
+            {/* FIRST SCREEN: Title & Auto-Playing Video Showcase Box */}
+            <div className="relative z-10 min-h-[calc(100vh-3rem)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col items-center justify-center text-center gap-4 sm:gap-5">
+              <div className="space-y-1.5 max-w-2xl">
                 <h1 className="font-title font-extrabold text-4xl sm:text-5xl md:text-6xl text-[#fbd85d] tracking-wide drop-shadow-[0_4px_12px_rgba(0,0,0,0.95)]">
-                  Beast Wars RTS
+                  Claw and Colony
                 </h1>
-                <p className="text-sm sm:text-base text-[#f5ecd4] leading-relaxed text-balance drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+                <p className="text-xs sm:text-sm md:text-base text-[#f5ecd4] leading-relaxed text-balance drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
                   Gather wild berries, fortify your territory, and command fierce animal armies across classic real-time strategy battlegrounds.
                 </p>
-                <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs text-[#d6c8a5] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs text-[#d6c8a5] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                   <span>3 Playable Taxa</span>
                   <span aria-hidden="true">·</span>
                   <span>10 Handcrafted Maps</span>
                   <span aria-hidden="true">·</span>
                   <span>1v1 &amp; 2v2 Matchmaking &amp; Online Co-Op</span>
                 </div>
+              </div>
+
+              {/* Brass-Framed Auto-Playing Gameplay Video Box */}
+              <div className="relative w-full max-w-[760px] aspect-[1994/1080] rounded-xl overflow-hidden border-2 border-[#c89d46] bg-black shadow-[0_18px_46px_rgba(0,0,0,0.9),0_0_0_1px_rgba(251,216,93,0.22)]">
+                <video
+                  ref={videoRef}
+                  poster="/assets/aistudio/claw_and_colony_poster.jpg"
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  preload="auto"
+                  onClick={toggleVideoPlay}
+                  onPlay={() => setIsVideoPaused(false)}
+                  onPause={() => setIsVideoPaused(true)}
+                  className="w-full h-full object-contain bg-black cursor-pointer"
+                >
+                  <source src="/assets/aistudio/claw_and_colony_trailer.mp4" type="video/mp4" />
+                </video>
+                <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 z-10">
+                  <button
+                    type="button"
+                    onClick={toggleVideoPlay}
+                    aria-label={isVideoPaused ? 'Play trailer' : 'Pause trailer'}
+                    title={isVideoPaused ? 'Play video' : 'Pause video'}
+                    className="rounded-lg bg-[#141009]/85 hover:bg-[#2b2112] border border-[#a8843b] p-2 text-[#fbd85d] cursor-pointer transition-colors"
+                  >
+                    {isVideoPaused ? <Play className="w-4 h-4 fill-current" /> : <Pause className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Play Tutorial? Button Directly Under Video */}
+              <div className="flex flex-col items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={onStartTutorial}
+                  className="bw-gold-btn inline-flex items-center justify-center gap-2 rounded-xl px-7 py-2.5 font-bold text-sm sm:text-base cursor-pointer whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,0.8)] transition-transform duration-150 hover:scale-[1.03] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fbd85d]"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  <span>Play Tutorial?</span>
+                </button>
+
+                {/* Scroll Down Prompt */}
+                <button
+                  type="button"
+                  onClick={scrollToButtons}
+                  className="group inline-flex flex-col items-center gap-0.5 pt-0.5 text-xs font-bold uppercase tracking-widest text-[#fbd85d] hover:text-[#fef08a] cursor-pointer transition-colors"
+                >
+                  <span className="drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">Scroll down to play</span>
+                  <ChevronDown className="w-5 h-5 animate-bounce drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]" />
+                </button>
+              </div>
+            </div>
+
+            {/* SECOND SECTION (BELOW THE FOLD): Play & Menu Buttons */}
+            <div
+              ref={menuSectionRef}
+              className="relative z-10 px-5 py-10 sm:px-9 sm:py-12 border-t border-[#5d4a26]/70 bg-[#120e08]/85 backdrop-blur-[2px] flex flex-col items-center text-center gap-4"
+            >
+              <div className="text-[11px] font-bold tracking-[0.22em] uppercase text-[#d6c8a5]">
+                Choose Your Battle
               </div>
 
               {/* Embedded Navigation Controls */}

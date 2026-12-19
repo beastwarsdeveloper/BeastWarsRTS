@@ -38,7 +38,7 @@ export const DescriptionModal: React.FC<DescriptionModalProps> = ({ open, onClos
             </div>
             <div>
               <h2 className="font-pixel text-lg sm:text-xl text-[#fbd85d]">
-                About Beast Wars RTS
+                About Claw and Colony
               </h2>
               <p className="text-xs text-[#bdb194]">Origins, Taxa, and battlefield rules</p>
             </div>
@@ -56,7 +56,7 @@ export const DescriptionModal: React.FC<DescriptionModalProps> = ({ open, onClos
         <div className="mt-4 space-y-4 overflow-y-auto bw-scroll pr-1 text-sm text-[#e7dcc0] leading-relaxed">
           <div className="rounded-xl bg-[#18130c] border border-[#6e5629] p-4 space-y-2.5 shadow-inner">
             <p className="text-stone-100">
-              Beast Wars RTS was created by{' '}
+              Claw and Colony was created by{' '}
               <strong className="text-[#fbd85d]">Logan Polinsky Palmer</strong> with the help of
               Google AI Studio. The game was heavily inspired by the famous{' '}
               <strong className="text-[#fbd85d]">StarCraft</strong> franchise, trading sci-fi
@@ -67,7 +67,7 @@ export const DescriptionModal: React.FC<DescriptionModalProps> = ({ open, onClos
 
           <div className="space-y-2">
             <div className="text-[11px] font-bold tracking-widest uppercase text-[#cbbd9b]">
-              How Beast Wars RTS Is Played
+              How Claw and Colony Is Played
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <div className="bw-slot rounded-xl p-3.5 border border-[#4b3e24] space-y-1">

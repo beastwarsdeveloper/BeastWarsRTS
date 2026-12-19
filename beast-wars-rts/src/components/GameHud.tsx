@@ -15,6 +15,7 @@ import { ChatChannel, ChatMessage } from '../game/partyTypes';
 import { getBuildCategoryIconUrl, getEntityIconUrl } from '../game/pixelSprites';
 import { HudSnapshot } from '../game/types';
 import { SandboxSidebar } from './SandboxSidebar';
+import { TutorialOverlay } from './TutorialOverlay';
 
 interface GameHudProps {
   hud: HudSnapshot;
@@ -379,6 +380,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
               <button
                 type="button"
+                data-tutorial-target="btn:army"
                 onClick={() => engineRef.current?.uiSelectAllArmy()}
                 className="rounded px-2.5 py-0.5 bg-[#6b471e] hover:bg-[#845826] border border-[#b97d32] text-[#fff6df] text-[11px] font-bold cursor-pointer whitespace-nowrap"
                 title="Select All Combat Beasts (Q)"
@@ -1581,6 +1583,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {/* General Buildings Button */}
                     <button
                       type="button"
+                      data-tutorial-target="menu:general"
                       onClick={() => engineRef.current?.uiOpenBuildMenu('general')}
                       onMouseEnter={() => setHoverTip('[B] General Buildings')}
                       onMouseLeave={() => setHoverTip(null)}
@@ -1692,6 +1695,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       <button
                         key={bdef.id}
                         type="button"
+                        data-tutorial-target={`build:${bdef.id}`}
                         disabled={disabled}
                         onClick={() => engineRef.current?.uiSetCommandMode('placeBuilding', bdef.id)}
                         onMouseEnter={() =>
@@ -1776,6 +1780,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {canAnySelectedAttack && (
                     <button
                       type="button"
+                      data-tutorial-target="btn:attackMove"
                       onClick={() => engineRef.current?.uiUnitOrder('attackMove')}
                       onMouseEnter={() =>
                         setHoverTip('[F] Click target to focus (incl. own), or ground to Attack-Move')
@@ -2325,6 +2330,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       <button
                         key={uid}
                         type="button"
+                        data-tutorial-target={`train:${uid}`}
                         disabled={missingReq || lockedMonument}
                         onClick={() => engineRef.current?.uiTrainUnit(uid)}
                         onMouseEnter={() =>
@@ -2634,6 +2640,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           ) : null}
         </div>
       </div>
+
+      <TutorialOverlay hud={hud} />
     </div>
   );
 };

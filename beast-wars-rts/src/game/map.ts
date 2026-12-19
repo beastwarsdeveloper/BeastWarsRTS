@@ -380,14 +380,178 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     ridgeRot4(26.0, 30.0, 31.0, 30.0, 1.55, 2, 0.10);
     blobRot4(centerCoord, centerCoord, 2.3, 2.3, 2, 0.16);
   } else if (mapId === 'thorn_maze') {
-    ridgeRot4(19, 19.5, 24.5, 24.5, 1.45, 2);
-    ridgeRot4(1.5, 19, 12, 19, 1.4, 2);
-    ridgeRot4(19, 1.5, 19, 12, 1.4, 2);
-    ridgeRot4(35.5, 2.5, 35.5, 9, 1.35, 2);
-    ridgeRot4(48.5, 4, 48.5, 24, 1.5, 2);
-    ridgeRot4(48.5, 31, 48.5, 42, 1.45, 2);
-    ridgeRot4(4, 48.5, 24, 48.5, 1.5, 2);
-    blobRot4(centerCoord, centerCoord, 2.6, 2.6, 2, 0.18);
+    // 96x96 Thorn Maze: full 15x15 4-way symmetric rock labyrinth
+    // Every corridor is 4 tiles wide (128px) so even T-Rex & Mammoth pass easily.
+    // Walls are 2 tiles thick (64px) and lined with cosmetic brown thorn bushes.
+    tiles.fill(2);
+    blocked.fill(1);
+    buildingBlocked.fill(1);
+
+    const CELL_SIZE = 4;
+    const WALL_THICK = 2;
+    const STRIDE = CELL_SIZE + WALL_THICK; // 6
+    const OFFSET = 4; // 4-tile outer rock rim on all sides -> cell 7 is exact center (46..49)
+    const GRID = 15;
+
+    const openCell = (r: number, c: number) => {
+      const x0 = OFFSET + c * STRIDE;
+      const y0 = OFFSET + r * STRIDE;
+      for (let ty = y0; ty < y0 + CELL_SIZE; ty++) {
+        for (let tx = x0; tx < x0 + CELL_SIZE; tx++) {
+          setTile(tx, ty, 0);
+        }
+      }
+    };
+
+    const openRectCells = (r0: number, c0: number, r1: number, c1: number) => {
+      const x0 = OFFSET + c0 * STRIDE;
+      const y0 = OFFSET + r0 * STRIDE;
+      const x1 = OFFSET + c1 * STRIDE + CELL_SIZE - 1;
+      const y1 = OFFSET + r1 * STRIDE + CELL_SIZE - 1;
+      for (let ty = y0; ty <= y1; ty++) {
+        for (let tx = x0; tx <= x1; tx++) {
+          setTile(tx, ty, 0);
+        }
+      }
+    };
+
+    const rot4Cell = (r: number, c: number): Array<[number, number]> => [
+      [r, c],
+      [c, GRID - 1 - r],
+      [GRID - 1 - r, GRID - 1 - c],
+      [GRID - 1 - c, r],
+    ];
+
+    const openPassage = (r1: number, c1: number, r2: number, c2: number) => {
+      openCell(r1, c1);
+      openCell(r2, c2);
+      if (r1 === r2 && Math.abs(c1 - c2) === 1) {
+        const minC = Math.min(c1, c2);
+        const wx0 = OFFSET + minC * STRIDE + CELL_SIZE;
+        const wy0 = OFFSET + r1 * STRIDE;
+        for (let ty = wy0; ty < wy0 + CELL_SIZE; ty++) {
+          for (let tx = wx0; tx < wx0 + WALL_THICK; tx++) {
+            setTile(tx, ty, 0);
+          }
+        }
+      } else if (c1 === c2 && Math.abs(r1 - r2) === 1) {
+        const minR = Math.min(r1, r2);
+        const wx0 = OFFSET + c1 * STRIDE;
+        const wy0 = OFFSET + minR * STRIDE + CELL_SIZE;
+        for (let ty = wy0; ty < wy0 + WALL_THICK; ty++) {
+          for (let tx = wx0; tx < wx0 + CELL_SIZE; tx++) {
+            setTile(tx, ty, 0);
+          }
+        }
+      }
+    };
+
+    const openPassageRot4 = (r1: number, c1: number, r2: number, c2: number) => {
+      const a = rot4Cell(r1, c1);
+      const b = rot4Cell(r2, c2);
+      for (let q = 0; q < 4; q++) {
+        openPassage(a[q][0], a[q][1], b[q][0], b[q][1]);
+      }
+    };
+
+    // Carve all 15x15 maze cell rooms
+    for (let r = 0; r < GRID; r++) {
+      for (let c = 0; c < GRID; c++) {
+        openCell(r, c);
+      }
+    }
+
+    // 1. Spacious clearings for every berry grove (HQ + multiple buildings fit comfortably)
+    // Corner Main Bases (16x16 tiles each)
+    for (let q = 0; q < 4; q++) {
+      const a = rot4Cell(0, 0)[q];
+      const b = rot4Cell(2, 2)[q];
+      openRectCells(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
+    }
+    // Natural Expansions (10x10 tiles each)
+    for (let q = 0; q < 4; q++) {
+      const a = rot4Cell(0, 5)[q];
+      const b = rot4Cell(1, 6)[q];
+      openRectCells(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
+    }
+    // Mid-Flank Contested Expansions (10x10 tiles each)
+    for (let q = 0; q < 4; q++) {
+      const a = rot4Cell(4, 2)[q];
+      const b = rot4Cell(5, 3)[q];
+      openRectCells(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
+    }
+    // Central Grand Prize Chamber (16x16 tiles)
+    openRectCells(6, 6, 8, 8);
+
+    // 2. Mini-maze protecting each Main Base (single exit weaving around the base pocket)
+    openPassageRot4(2, 1, 3, 1);
+    openPassageRot4(3, 1, 3, 0); // dead-end scouting alcove near outer wall
+    openPassageRot4(3, 1, 3, 2);
+    openPassageRot4(3, 2, 3, 3);
+    openPassageRot4(3, 3, 2, 3);
+    openPassageRot4(2, 3, 1, 3);
+    openPassageRot4(1, 3, 0, 3);
+    openPassageRot4(0, 3, 0, 4);
+    openPassageRot4(0, 4, 0, 5); // enters Natural Expansion after winding mini-maze
+
+    // 3. Outer dead-end spur & mini-branch near each base/natural
+    openPassageRot4(1, 4, 2, 4);
+    openPassageRot4(2, 4, 2, 5);
+    openPassageRot4(2, 5, 3, 5); // connects back down into the deeper maze
+    openPassageRot4(1, 4, 1, 5); // tight inner backdoor loop? No, keep blocked? Actually nice flank turn!
+    openPassageRot4(3, 5, 3, 6);
+    openPassageRot4(3, 6, 2, 6); // pocket alcove beside Natural
+
+    // 4. Outer perimeter labyrinth linking toward adjacent player quadrants
+    openPassageRot4(3, 0, 4, 0);
+    openPassageRot4(4, 0, 4, 1); // dead-end ambush alcove off outer corridor
+    openPassageRot4(4, 0, 5, 0);
+    openPassageRot4(5, 0, 5, 1);
+    openPassageRot4(5, 1, 6, 1);
+    openPassageRot4(6, 1, 6, 0);
+    openPassageRot4(6, 0, 7, 0); // joins neighbor quadrant's (0, 7) axis!
+    openPassageRot4(0, 6, 0, 7);
+    openPassageRot4(0, 7, 1, 7);
+    openPassageRot4(1, 7, 2, 7);
+    openPassageRot4(2, 7, 3, 7);
+
+    // 5. Mid-flank maze connecting to the Side Expansion (4..5, 2..3)
+    openPassageRot4(3, 3, 3, 4);
+    openPassageRot4(3, 4, 4, 4);
+    openPassageRot4(4, 4, 4, 3); // entry into Side Expansion from mini-maze hub
+    openPassageRot4(5, 2, 6, 2); // exit south out of Side Expansion into larger central maze
+    openPassageRot4(6, 2, 6, 3);
+    openPassageRot4(6, 3, 6, 4);
+    openPassageRot4(6, 4, 5, 4); // loop with twisty wall
+    openPassageRot4(5, 4, 5, 5);
+    openPassageRot4(5, 5, 6, 5); // connects alcove beside Center Chamber
+
+    // 6. Larger central labyrinth connecting all 4 quadrants & the Central Grand Chamber
+    openPassageRot4(3, 5, 4, 5);
+    openPassageRot4(4, 5, 4, 6);
+    openPassageRot4(4, 6, 3, 6);
+    openPassageRot4(4, 6, 4, 7);
+    openPassageRot4(4, 7, 5, 7);
+    openPassageRot4(5, 7, 6, 7); // North/East/South/West diagonal-ish maze gate into Center Chamber
+    openPassageRot4(5, 5, 5, 6);
+    openPassageRot4(5, 6, 6, 6); // second winding approach to Center Chamber
+    openPassageRot4(6, 1, 7, 1); // dead-end flank off the west border
+    openPassageRot4(7, 1, 7, 2);
+    openPassageRot4(7, 2, 7, 3);
+    openPassageRot4(7, 3, 7, 4);
+    openPassageRot4(7, 4, 6, 4);
+    openPassageRot4(7, 4, 7, 5);
+    openPassageRot4(7, 5, 8, 5); // connects through dead-end/twist near center flank
+
+    // Subtle deep-meadow variation tiles inside open maze turf
+    for (let ty = 4; ty < tilesCount - 4; ty++) {
+      for (let tx = 4; tx < tilesCount - 4; tx++) {
+        const idx = ty * tilesCount + tx;
+        if (tiles[idx] === 0 && hashTile(tx * 5 + 3, ty * 7 + 11) % 7 === 0) {
+          tiles[idx] = 1;
+        }
+      }
+    }
   } else if (mapId === 'sunken_swamp') {
     blobRot4(34.5, 9.5, 2.3, 3.0, 3, 0.18);
     blobRot4(47.0, 10.5, 3.0, 3.8, 3, 0.2);
@@ -687,14 +851,7 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
       { cx: 36, cy: 36, qt: 2, amount: 1250, backKind: 2, frontRadius: 8.2, backOuterRadius: 10.6 }
     );
   } else if (mapId === 'thorn_maze') {
-    curveSpecs.push(
-      { cx: 12, cy: 12, qt: 0, amount: berryAmount, backKind: 2, isCornerStart: true, frontRadius: 8.2 },
-      { cx: 26, cy: 9, qt: 1, amount: berryAmount, backKind: 2, frontRadius: 7.8, backOuterRadius: 11.4 },
-      { cx: 9, cy: 26, qt: 3, amount: berryAmount, backKind: 2, frontRadius: 7.8, backOuterRadius: 11.4 },
-      { cx: 39, cy: 17, qt: 1, amount: berryAmount, backKind: 2, frontRadius: 7.8, backOuterRadius: 10.8 },
-      { cx: 17, cy: 39, qt: 3, amount: berryAmount, backKind: 2, frontRadius: 7.8, backOuterRadius: 10.8 },
-      { cx: 33, cy: 33, qt: 2, amount: midBerryAmount, backKind: 2, frontRadius: 8.0, backOuterRadius: 10.6 }
-    );
+    // Berry groves are placed explicitly inside the hand-carved maze clearings below
   } else if (mapId === 'sunken_swamp') {
     curveSpecs.push(
       { cx: 12, cy: 12, qt: 0, amount: berryAmount, backKind: 2, isCornerStart: true, frontRadius: 8.2 },
@@ -711,7 +868,7 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
   // Pass 1: Clear generous flat buildable base pads in front of every curve
   if (isFastest) {
     clearCircleRot4(14.5, 14.5, 8.0);
-  } else {
+  } else if (mapId !== 'thorn_maze') {
     for (const spec of curveSpecs) {
       if (useMirror4Curves) {
         const centers = mirror4Coords(spec.cx, spec.cy);
@@ -725,7 +882,7 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
   }
 
   // Pass 2: Sculpt integrated curved rock or water backstops cleanly behind every curve
-  if (!isFastest) {
+  if (!isFastest && mapId !== 'thorn_maze') {
     for (const spec of curveSpecs) {
       if (spec.isCornerStart) {
         carveCornerCoveRot4(spec.cx, spec.cy, mapId === 'sunlit_bowl' ? 7.0 : 7.2);
@@ -817,6 +974,56 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
         isUnlimited: true,
       });
     }
+  } else if (mapId === 'thorn_maze') {
+    // 1. Corner Main Bases (tx=4..19, ty=4..19): crescent tucked in outer corner behind HQ at (12, 12)
+    const mainArc = makeArc(crescentOffsets, 12, 12, 0);
+    for (let q = 0; q < 4; q++) {
+      addBerryLine(
+        mainArc.map(([x, y]) => rot4Coords(x, y)[q]),
+        berryAmount
+      );
+    }
+    // 2. Natural Expansions (tx=34..43, ty=4..13): 6 bushes tucked along north edge, leaving 10x6 open front for HQ + buildings
+    const natArc: Array<[number, number]> = [
+      [35, 7],
+      [35, 5],
+      [37, 5],
+      [39, 5],
+      [41, 5],
+      [42, 7],
+    ];
+    for (let q = 0; q < 4; q++) {
+      addBerryLine(
+        natArc.map(([x, y]) => rot4Coords(x, y)[q]),
+        berryAmount
+      );
+    }
+    // 3. Mid-Flank Contested Expansions (tx=16..25, ty=28..37): 6 bushes tucked along west edge, leaving 6x10 open front for HQ + buildings
+    const flankArc: Array<[number, number]> = [
+      [17, 29],
+      [17, 31],
+      [17, 33],
+      [17, 35],
+      [19, 29],
+      [19, 35],
+    ];
+    for (let q = 0; q < 4; q++) {
+      addBerryLine(
+        flankArc.map(([x, y]) => rot4Coords(x, y)[q]),
+        berryAmount
+      );
+    }
+    // 4. Center Grand Prize Chamber (tx=40..55, ty=40..55): rich berry ring centered at (47.5, 47.5) with wide buildable ring on all 4 sides
+    const centerRing: Array<[number, number]> = [];
+    for (const [cx, cy] of [
+      [46, 46],
+      [47, 45],
+    ]) {
+      for (const pt of rot4Coords(cx, cy)) {
+        centerRing.push(pt);
+      }
+    }
+    addBerryLine(centerRing, midBerryAmount);
   } else {
     for (const spec of curveSpecs) {
       if (useMirror4Curves) {
@@ -1128,91 +1335,8 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     addMossyRuinRot4(30, 36, 2, 2, 0);
   }
 
-  // Thorn Maze: impassable sharpened brown stake barriers placed directly against rock walls
+  // Thorn Maze now uses purely cosmetic brown thorn bushes baked along every rock maze wall edge (no damaging or blocking hazards).
   const hazards: MapHazard[] = [];
-  if (mapId === 'thorn_maze') {
-    let nextHazardId = 1;
-    const isCardinalRock = (tx: number, ty: number) => {
-      const dirs: Array<[number, number]> = [
-        [0, -1],
-        [0, 1],
-        [-1, 0],
-        [1, 0],
-      ];
-      for (const [dx, dy] of dirs) {
-        const nx = tx + dx;
-        const ny = ty + dy;
-        if (nx >= 0 && ny >= 0 && nx < tilesCount && ny < tilesCount) {
-          if (tiles[ny * tilesCount + nx] === 2) return true;
-        }
-      }
-      return false;
-    };
-    const isFreeToPass = (tx: number, ty: number) => {
-      if (tx <= 2 || ty <= 2 || tx >= tilesCount - 3 || ty >= tilesCount - 3) return false;
-      const idx = ty * tilesCount + tx;
-      return (tiles[idx] === 0 || tiles[idx] === 1) && !blocked[idx];
-    };
-
-    const tryPlaceRockStake = (rtx: number, rty: number) => {
-      if (!isFreeToPass(rtx, rty)) return false;
-      if (hasAdjacentTile(rtx, rty, 3)) return false;
-      if (!isCardinalRock(rtx, rty)) return false;
-      // Verify wide open room on non-rock side so we never choke corridors
-      const clearNeighbors =
-        (isFreeToPass(rtx + 1, rty) ? 1 : 0) +
-        (isFreeToPass(rtx - 1, rty) ? 1 : 0) +
-        (isFreeToPass(rtx, rty + 1) ? 1 : 0) +
-        (isFreeToPass(rtx, rty - 1) ? 1 : 0);
-      if (clearNeighbors < 2) return false;
-
-      const tooCloseStart = Object.values(starts).some(
-        (s) => Math.hypot(rtx - (s.tx + 1.5), rty - (s.ty + 1.5)) < 6.5
-      );
-      if (tooCloseStart) return false;
-      const tooCloseBerry = resources.some((r) => Math.hypot(rtx - r.tx, rty - r.ty) < 3.4);
-      if (tooCloseBerry) return false;
-
-      const wx = (rtx + 0.5) * TILE_SIZE;
-      const wy = (rty + 0.5) * TILE_SIZE;
-      if (hazards.some((hz) => Math.hypot(hz.x - wx, hz.y - wy) < TILE_SIZE * 1.9)) return false;
-
-      const idx = rty * tilesCount + rtx;
-      blocked[idx] = 1;
-      buildingBlocked[idx] = 1;
-      hazards.push({
-        id: nextHazardId++,
-        kind: 'thorn_patch',
-        x: wx,
-        y: wy,
-        radius: 19,
-        variant: (rtx * 3 + rty * 7) % 4,
-      });
-      return true;
-    };
-
-    // Place deterministic rock-hugging brown stake lines along the maze corridors & inner monolith
-    for (let ty = 4; ty < 48; ty++) {
-      for (let tx = 4; tx < 48; tx++) {
-        if (Math.max(Math.abs(tx - 47.5), Math.abs(ty - 47.5)) < 3) continue;
-        const h = hashTile(tx * 17 + 3, ty * 31 + 11);
-        if (h % 9 !== 0) continue;
-        for (const [rtx, rty] of rot4Coords(tx, ty)) {
-          tryPlaceRockStake(rtx, rty);
-        }
-      }
-    }
-    // Frame the central monolith corners with sharp brown stakes against the rock
-    for (const [cx, cy] of [
-      [44, 47],
-      [47, 44],
-      [45, 45],
-    ]) {
-      for (const [rtx, rty] of rot4Coords(cx, cy)) {
-        tryPlaceRockStake(rtx, rty);
-      }
-    }
-  }
 
   return {
     mapId,

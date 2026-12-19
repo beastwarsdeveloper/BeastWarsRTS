@@ -27,6 +27,8 @@ import {
   RaceId,
   RivalRaceChoice,
   TeamId,
+  TutorialSnapshot,
+  TutorialStep,
   Unit,
   UnitOrderType,
 } from './types';
@@ -192,6 +194,8 @@ export class GameEngine {
   private mouseScreenY = 0;
   private mouseWorldX = 0;
   private mouseWorldY = 0;
+  private mouseInsideViewport = false;
+  private mouseOverHud = false;
   private isBoxSelecting = false;
   private boxStartX = 0;
   private boxStartY = 0;
@@ -251,6 +255,20 @@ export class GameEngine {
   private goBannerTimer = 0;
   private hudSyncTimer = 0;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
+
+  // Interactive Tutorial state
+  private tutorialStep: TutorialStep = 'scroll';
+  private tutorialStepCompleted = false;
+  private tutorialAdvanceTimer = 0;
+  private tutorialPaused = false;
+  private tutorialScrollDirs = { up: false, down: false, left: false, right: false };
+  private tutorialRaidAntIds: number[] = [];
+  private tutorialQfStage = { q: false, f: false, click: false };
+  private tutorialBaseAnimTime = 0;
+  private tutorialHasBeaverAtStepStart = false;
+  private tutorialHasWolfAtStepStart = false;
+  private tutorialPrevCamX = 0;
+  private tutorialPrevCamY = 0;
 
   // RAF loop
   private rafId: number | null = null;
@@ -329,6 +347,7 @@ export class GameEngine {
     this.eloDelta = null;
     this.onSendCommand = null;
     this.onlineUnitTargets.clear();
+    this.resetTutorialState();
 
     const baseDifficulty = rivalDifficulties[0] ?? 'normal';
     this.mapId = mapId;
@@ -392,6 +411,410 @@ export class GameEngine {
     this.emitHud();
   }
 
+  public startTutorialGame() {
+    this.resetReplayBuffer();
+    this.isOnline = false;
+    this.isQuickMatch = false;
+    this.mySlot = 0;
+    this.playerNames = {};
+    this.playerElos = {};
+    this.eloDelta = null;
+    this.onSendCommand = null;
+    this.onlineUnitTargets.clear();
+
+    this.mapId = 'green_meadow';
+    this.difficulty = 'easy';
+    this.rivalCount = 1;
+
+    this.sim.initMatch({
+      mapId: 'green_meadow',
+      difficulty: 'easy',
+      isTutorial: true,
+      slots: [
+        { slot: 0, race: 'mammals', isHuman: true, team: 1 },
+        { slot: 1, race: 'insects', isHuman: false, difficulty: 'easy', team: 2 },
+      ],
+    });
+    this.map = this.sim.map;
+    this.initialMapObstacles = (this.map.obstacles ?? []).map((o) => ({ ...o }));
+    this.paintedBridges.clear();
+    this.bakeTerrainCache();
+
+    this.particles = [];
+    this.floatingTexts = [];
+    this.unitVisualFacing.clear();
+    this.knownWasps.clear();
+    this.waspExplosions = [];
+    this.splatterCache.clear();
+    this.selectedUnitIds = [];
+    this.selectedBuildingIds = [];
+    this.controlGroups = {};
+    this.commandMode = 'normal';
+    this.pendingBuildDefId = null;
+    this.buildMenuCategory = null;
+    this.sandboxSpawnTarget = null;
+    this.alertMessage = null;
+    this.alertTimer = 0;
+    this.announcementMessage = null;
+    this.announcementTimer = 0;
+    this.lastAlertLocation = null;
+    this.prevCountdownDigit = 0;
+    this.goBannerTimer = 0;
+    this.cheatBuffer = '';
+    this.zoom = 1.25;
+
+    this.resetTutorialState();
+    this.tutorialStep = 'scroll';
+
+    const hq = this.sim.buildings.find((b) => b.owner === 0 && BUILDING_DEFS[b.defId]?.isHq);
+    if (hq) {
+      this.centerCameraOn(hq.x + 120, hq.y + 90);
+    }
+    this.tutorialPrevCamX = this.camX;
+    this.tutorialPrevCamY = this.camY;
+
+    this.phase = 'PLAYING';
+    sound.startBattleMusic();
+    this.recordReplayFrame(true);
+    this.emitHud();
+  }
+
+  private resetTutorialState() {
+    this.tutorialStep = 'scroll';
+    this.tutorialStepCompleted = false;
+    this.tutorialAdvanceTimer = 0;
+    this.tutorialPaused = false;
+    this.tutorialScrollDirs = { up: false, down: false, left: false, right: false };
+    this.tutorialRaidAntIds = [];
+    this.tutorialQfStage = { q: false, f: false, click: false };
+    this.tutorialBaseAnimTime = 0;
+    this.tutorialHasBeaverAtStepStart = false;
+    this.tutorialHasWolfAtStepStart = false;
+  }
+
+  private isTutorialActive(): boolean {
+    return !this.isOnline && !this.isReplayMode && this.sim.isTutorial;
+  }
+
+  private isTutorialFreePlay(): boolean {
+    return !this.isTutorialActive() || this.tutorialStep === 'attack_base' || this.tutorialStep === 'complete';
+  }
+
+  private warnTutorialLocked(msg?: string) {
+    this.showAlert(msg ?? 'Follow the tutorial step first!');
+    sound.error();
+    this.emitHud();
+  }
+
+  private completeTutorialStep(delay = 1.15) {
+    if (this.tutorialStepCompleted) return;
+    this.tutorialStepCompleted = true;
+    this.tutorialAdvanceTimer = delay;
+    sound.select('mammals');
+    this.emitHud();
+  }
+
+  private advanceTutorialStep() {
+    this.tutorialStepCompleted = false;
+    this.tutorialAdvanceTimer = 0;
+    if (this.tutorialStep === 'scroll') {
+      this.tutorialStep = 'train_beaver';
+      this.tutorialHasBeaverAtStepStart = this.sim.units.some((u) => u.owner === 0 && u.defId === 'm_beaver');
+    } else if (this.tutorialStep === 'train_beaver') {
+      this.tutorialStep = 'build_warren';
+    } else if (this.tutorialStep === 'build_warren') {
+      this.tutorialStep = 'build_wolf_den';
+    } else if (this.tutorialStep === 'build_wolf_den') {
+      this.tutorialStep = 'train_wolf';
+      this.tutorialHasWolfAtStepStart = this.sim.units.some((u) => u.owner === 0 && u.defId === 'm_wolf');
+    } else if (this.tutorialStep === 'train_wolf') {
+      this.tutorialStep = 'incoming_raid';
+      this.tutorialRaidAntIds = this.sim.spawnTutorialRaidAnts();
+      this.showAlert('Enemy Soldier Ants approaching!');
+    } else if (this.tutorialStep === 'incoming_raid') {
+      this.tutorialStep = 'press_qf';
+      this.tutorialPaused = true;
+      this.tutorialQfStage = { q: false, f: false, click: false };
+      this.commandMode = 'normal';
+      this.selectedUnitIds = [];
+      this.selectedBuildingIds = [];
+      this.buildMenuCategory = null;
+    } else if (this.tutorialStep === 'press_qf') {
+      this.tutorialStep = 'watch_battle';
+      this.tutorialPaused = false;
+    } else if (this.tutorialStep === 'watch_battle') {
+      this.tutorialStep = 'attack_base';
+      this.showAlert('Build your army and destroy the Insect base in the top-right!');
+    } else if (this.tutorialStep === 'attack_base') {
+      this.tutorialStep = 'complete';
+    }
+    this.emitHud();
+  }
+
+  private buildTutorialSnapshot(): TutorialSnapshot | null {
+    if (!this.isTutorialActive()) return null;
+    const myUnits = this.sim.units.filter((u) => u.owner === 0 && u.hp > 0);
+    const myBuildings = this.sim.buildings.filter((b) => b.owner === 0);
+    const selB = this.getPrimarySelectedBuilding();
+    const selUnits = this.getSelectedOwnedUnits();
+    const hasHqSel = selB?.defId === 'm_hq' && selB.isComplete;
+    const hasBeaverSel = selUnits.some((u) => u.defId === 'm_beaver');
+    const hasWolfDenSel = selB?.defId === 'm_barracks' && selB.isComplete;
+    const beaverTraining = myBuildings.some(
+      (b) => b.defId === 'm_hq' && b.queue.some((q) => q.kind === 'unit' && q.defId === 'm_beaver')
+    );
+    const wolfTraining = myBuildings.some(
+      (b) => b.defId === 'm_barracks' && b.queue.some((q) => q.kind === 'unit' && q.defId === 'm_wolf')
+    );
+    const warrenInProgress =
+      myBuildings.some((b) => b.defId === 'm_supply' && !b.isComplete) ||
+      myUnits.some(
+        (u) =>
+          u.defId === 'm_beaver' &&
+          (u.pendingBuildSite?.defId === 'm_supply' || u.buildQueue.some((q) => q.defId === 'm_supply'))
+      );
+    const denInProgress =
+      myBuildings.some((b) => b.defId === 'm_barracks' && !b.isComplete) ||
+      myUnits.some(
+        (u) =>
+          u.defId === 'm_beaver' &&
+          (u.pendingBuildSite?.defId === 'm_barracks' || u.buildQueue.some((q) => q.defId === 'm_barracks'))
+      );
+    const enemyBuildingsLeft = this.sim.buildings.filter((b) => b.owner === 1 && b.hp > 0).length;
+
+    switch (this.tutorialStep) {
+      case 'scroll': {
+        const d = this.tutorialScrollDirs;
+        const doneCount = Number(d.up) + Number(d.down) + Number(d.left) + Number(d.right);
+        return {
+          step: 'scroll',
+          title: 'Step 1 · Camera Movement',
+          instruction: this.tutorialStepCompleted
+            ? 'Great job! Camera scrolling mastered.'
+            : 'Scroll in all 4 directions using W, A, S, D or move your cursor to the screen edges/corners.',
+          subText: this.tutorialStepCompleted ? undefined : `${doneCount}/4 directions scrolled`,
+          stepCompleted: this.tutorialStepCompleted,
+          isPausedForPrompt: false,
+          scrollDirs: { ...d },
+          arrowTarget: null,
+        };
+      }
+      case 'train_beaver': {
+        const instruction = this.tutorialStepCompleted
+          ? 'Beaver trained! Beavers build all your structures.'
+          : beaverTraining
+          ? 'Training your Beaver... (2× speed!)'
+          : hasHqSel
+          ? 'Click the Beaver button [2] to train a Beaver.'
+          : 'Click your Great Burrow (base) in the center of your camp.';
+        return {
+          step: 'train_beaver',
+          title: 'Step 2 · Train a Beaver',
+          instruction,
+          subText: this.tutorialStepCompleted ? undefined : 'Beavers construct buildings. Field Mice gather berries.',
+          stepCompleted: this.tutorialStepCompleted,
+          isPausedForPrompt: false,
+          arrowTarget: !this.tutorialStepCompleted && !beaverTraining && hasHqSel ? 'train:m_beaver' : null,
+        };
+      }
+      case 'build_warren': {
+        let arrowTarget: string | null = null;
+        let instruction = 'Select your Beaver to build a Warren.';
+        if (this.tutorialStepCompleted) {
+          instruction = 'Warren complete! Your supply cap increased by +8.';
+        } else if (warrenInProgress) {
+          instruction = 'Your Beaver is building the Warren... (2× speed!)';
+        } else if (this.commandMode === 'placeBuilding' && this.pendingBuildDefId === 'm_supply') {
+          instruction = 'Click an open green patch of grass near your base to place the Warren.';
+        } else if (hasBeaverSel) {
+          if (this.buildMenuCategory === 'general') {
+            instruction = 'Click Warren [C] to place it.';
+            arrowTarget = 'build:m_supply';
+          } else {
+            instruction = 'Click General Buildings [B] to open the build menu.';
+            arrowTarget = 'menu:general';
+          }
+        }
+        return {
+          step: 'build_warren',
+          title: 'Step 3 · Build a Warren',
+          instruction,
+          subText: this.tutorialStepCompleted ? undefined : 'Warrens add supply so you can train a larger army.',
+          stepCompleted: this.tutorialStepCompleted,
+          isPausedForPrompt: false,
+          arrowTarget,
+        };
+      }
+      case 'build_wolf_den': {
+        let arrowTarget: string | null = null;
+        let instruction = 'Select your Beaver to build a Wolf Den.';
+        if (this.tutorialStepCompleted) {
+          instruction = 'Wolf Den complete! Now you can train fighters.';
+        } else if (denInProgress) {
+          instruction = 'Your Beaver is building the Wolf Den... (2× speed!)';
+        } else if (this.commandMode === 'placeBuilding' && this.pendingBuildDefId === 'm_barracks') {
+          instruction = 'Click open grass near your base to place the Wolf Den.';
+        } else if (hasBeaverSel) {
+          if (this.buildMenuCategory === 'general') {
+            instruction = 'Click Wolf Den [R] to place it.';
+            arrowTarget = 'build:m_barracks';
+          } else {
+            instruction = 'Click General Buildings [B] to open the build menu.';
+            arrowTarget = 'menu:general';
+          }
+        }
+        return {
+          step: 'build_wolf_den',
+          title: 'Step 4 · Build a Wolf Den',
+          instruction,
+          subText: this.tutorialStepCompleted ? undefined : 'The Wolf Den trains Grey Wolves and Rock Monkeys.',
+          stepCompleted: this.tutorialStepCompleted,
+          isPausedForPrompt: false,
+          arrowTarget,
+        };
+      }
+      case 'train_wolf': {
+        const instruction = this.tutorialStepCompleted
+          ? 'Grey Wolf ready for battle!'
+          : wolfTraining
+          ? 'Training your Grey Wolf... (2× speed!)'
+          : hasWolfDenSel
+          ? 'Click Grey Wolf [1] to train a defender.'
+          : 'Click your new Wolf Den.';
+        return {
+          step: 'train_wolf',
+          title: 'Step 5 · Train a Grey Wolf',
+          instruction,
+          subText: this.tutorialStepCompleted ? undefined : 'Prepare to defend against an incoming scout raid.',
+          stepCompleted: this.tutorialStepCompleted,
+          isPausedForPrompt: false,
+          arrowTarget: !this.tutorialStepCompleted && !wolfTraining && hasWolfDenSel ? 'train:m_wolf' : null,
+        };
+      }
+      case 'incoming_raid': {
+        return {
+          step: 'incoming_raid',
+          title: 'Step 6 · Enemy Spotted Soon',
+          instruction: 'Watch out! 2 Insect Soldier Ants are marching toward your base!',
+          subText: 'Wait a moment until they enter your view...',
+          stepCompleted: false,
+          isPausedForPrompt: false,
+          arrowTarget: null,
+        };
+      }
+      case 'press_qf': {
+        let instruction = 'Paused! Press [Q] to select all your combat units.';
+        let arrowTarget: string | null = 'btn:army';
+        if (this.tutorialStepCompleted) {
+          instruction = 'Charge! Attack-Move ordered!';
+          arrowTarget = null;
+        } else if (this.tutorialQfStage.q && !this.tutorialQfStage.f) {
+          instruction = 'Now press [F] to activate Attack-Move.';
+          arrowTarget = 'btn:attackMove';
+        } else if (this.tutorialQfStage.q && this.tutorialQfStage.f) {
+          instruction = 'Click toward the Soldier Ants to attack!';
+          arrowTarget = null;
+        }
+        return {
+          step: 'press_qf',
+          title: 'Step 7 · Attack-Move (Q + F)',
+          instruction,
+          subText: 'Units using Attack-Move automatically fight enemies along their path.',
+          stepCompleted: this.tutorialStepCompleted,
+          isPausedForPrompt: true,
+          qfStage: { ...this.tutorialQfStage },
+          arrowTarget,
+        };
+      }
+      case 'watch_battle': {
+        const instruction = this.tutorialStepCompleted
+          ? 'Raiders defeated! Well defended!'
+          : 'Let the battle play out — your Grey Wolf is fighting off the Soldier Ants!';
+        return {
+          step: 'watch_battle',
+          title: 'Step 8 · Defend Your Base',
+          instruction,
+          subText: this.tutorialStepCompleted ? undefined : 'Attack-Move keeps your army fighting automatically.',
+          stepCompleted: this.tutorialStepCompleted,
+          isPausedForPrompt: false,
+          arrowTarget: null,
+        };
+      }
+      case 'attack_base': {
+        return {
+          step: 'attack_base',
+          title: 'Final Step · Destroy the Insect Base',
+          instruction: 'Build up an army and destroy the Insect base in the top-right corner!',
+          subText: '2× berries, 2× training & build speed active · Enemy buildings are half health.',
+          stepCompleted: false,
+          isPausedForPrompt: false,
+          enemyBuildingsLeft,
+          arrowTarget: null,
+        };
+      }
+      case 'complete': {
+        return {
+          step: 'complete',
+          title: 'Tutorial Complete!',
+          instruction: 'You destroyed the Insect base and mastered Claw and Colony!',
+          stepCompleted: true,
+          isPausedForPrompt: false,
+          enemyBuildingsLeft: 0,
+          arrowTarget: null,
+        };
+      }
+    }
+  }
+
+  private getTutorialWorldTarget(): { x: number; y: number; label: string; color?: string; isDirectionOnly?: boolean } | null {
+    if (!this.isTutorialActive() || this.tutorialStepCompleted) return null;
+    if (this.tutorialStep === 'train_beaver') {
+      const hq = this.sim.buildings.find((b) => b.owner === 0 && BUILDING_DEFS[b.defId]?.isHq);
+      const selB = this.getPrimarySelectedBuilding();
+      if (hq && selB?.id !== hq.id && !hq.queue.some((q) => q.defId === 'm_beaver')) {
+        return { x: hq.x, y: hq.y - 44, label: 'CLICK BASE' };
+      }
+    } else if (this.tutorialStep === 'build_warren' || this.tutorialStep === 'build_wolf_den') {
+      const beaver = this.sim.units.find((u) => u.owner === 0 && u.defId === 'm_beaver' && u.hp > 0);
+      const selHasBeaver = this.getSelectedOwnedUnits().some((u) => u.defId === 'm_beaver');
+      const targetDef = this.tutorialStep === 'build_warren' ? 'm_supply' : 'm_barracks';
+      const inProg =
+        this.sim.buildings.some((b) => b.owner === 0 && b.defId === targetDef && !b.isComplete) ||
+        this.sim.units.some(
+          (u) =>
+            u.owner === 0 &&
+            (u.pendingBuildSite?.defId === targetDef || u.buildQueue.some((q) => q.defId === targetDef))
+        );
+      if (beaver && !selHasBeaver && !inProg) {
+        return { x: beaver.x, y: beaver.y - 26, label: 'SELECT BEAVER' };
+      }
+    } else if (this.tutorialStep === 'train_wolf') {
+      const den = this.sim.buildings.find((b) => b.owner === 0 && b.defId === 'm_barracks' && b.isComplete);
+      const selB = this.getPrimarySelectedBuilding();
+      if (den && selB?.id !== den.id && !den.queue.some((q) => q.defId === 'm_wolf')) {
+        return { x: den.x, y: den.y - 38, label: 'CLICK WOLF DEN' };
+      }
+    } else if (this.tutorialStep === 'press_qf') {
+      const ants = this.sim.units.filter((u) => this.tutorialRaidAntIds.includes(u.id) && u.hp > 0);
+      if (ants.length > 0) {
+        const ax = ants.reduce((s, a) => s + a.x, 0) / ants.length;
+        const ay = ants.reduce((s, a) => s + a.y, 0) / ants.length;
+        return {
+          x: ax,
+          y: ay - 28,
+          label: this.tutorialQfStage.f ? 'CLICK HERE' : 'ENEMY ANTS',
+          color: '#f87171',
+        };
+      }
+    } else if (this.tutorialStep === 'attack_base') {
+      const enemyB = this.sim.buildings.find((b) => b.owner === 1 && b.hp > 0);
+      if (enemyB) {
+        return { x: enemyB.x, y: enemyB.y - 38, label: 'INSECT BASE', color: '#f87171', isDirectionOnly: true };
+      }
+    }
+    return null;
+  }
+
   public startSandboxGame(playerRace: RaceChoice = 'reptiles') {
     this.resetReplayBuffer();
     this.isOnline = false;
@@ -402,6 +825,7 @@ export class GameEngine {
     this.eloDelta = null;
     this.onSendCommand = null;
     this.onlineUnitTargets.clear();
+    this.resetTutorialState();
 
     this.mapId = 'green_meadow';
     this.difficulty = 'normal';
@@ -1388,6 +1812,22 @@ export class GameEngine {
 
   private dispatchCommand(cmd: PlayerCommand) {
     if (!this.isReplayMode && this.sim.startCountdown > 0 && cmd.type !== 'surrender') return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay() && cmd.type !== 'surrender') {
+      if (this.tutorialStep === 'build_warren' && cmd.type === 'placeBuilding' && cmd.defId === 'm_supply') {
+        // allowed
+      } else if (this.tutorialStep === 'build_wolf_den' && cmd.type === 'placeBuilding' && cmd.defId === 'm_barracks') {
+        // allowed
+      } else if (this.tutorialStep === 'press_qf' && (cmd.type === 'attackMove' || cmd.type === 'attackTarget')) {
+        // allowed
+      } else if (this.tutorialStep === 'train_beaver' && cmd.type === 'trainUnit' && cmd.unitDefId === 'm_beaver') {
+        // allowed
+      } else if (this.tutorialStep === 'train_wolf' && cmd.type === 'trainUnit' && cmd.unitDefId === 'm_wolf') {
+        // allowed
+      } else {
+        this.warnTutorialLocked();
+        return;
+      }
+    }
     if (this.isOnline) {
       this.onSendCommand?.(cmd);
       return;
@@ -1857,6 +2297,100 @@ export class GameEngine {
             g.fill();
           }
           g.restore();
+        }
+      }
+    }
+
+    // 3.6. Thorn Maze: purely cosmetic brown thorny briar bushes hugging every rock-to-grass edge (no damage or collision)
+    if (this.mapId === 'thorn_maze') {
+      const drawThornBush = (cx: number, cy: number, ox: number, oy: number, seed: number) => {
+        const len = Math.max(8, S * 0.44);
+        const thick = Math.max(5.5, S * 0.28);
+        const hA = hash01(seed, 17, 503);
+        const hB = hash01(seed, 29, 509);
+        const ang = Math.atan2(oy, ox);
+        g.save();
+        g.translate(cx, cy);
+        g.rotate(ang);
+
+        // Dark earthy shadow tucked at base of the briar cluster
+        g.fillStyle = 'rgba(20, 12, 6, 0.46)';
+        g.beginPath();
+        g.ellipse(thick * 0.35, 0, thick * 0.72, len * 1.15, 0, 0, Math.PI * 2);
+        g.fill();
+
+        // Tangled woody brown bramble body
+        g.fillStyle = '#3b2110';
+        g.beginPath();
+        g.ellipse(thick * 0.12, -len * 0.45, thick * 0.62, len * 0.62, 0.15, 0, Math.PI * 2);
+        g.ellipse(thick * 0.22, 0, thick * 0.68, len * 0.7, -0.1, 0, Math.PI * 2);
+        g.ellipse(thick * 0.12, len * 0.45, thick * 0.58, len * 0.6, 0.12, 0, Math.PI * 2);
+        g.fill();
+
+        g.fillStyle = hA > 0.5 ? '#5c3317' : '#6b3a1b';
+        g.beginPath();
+        g.ellipse(thick * 0.06, -len * 0.38, thick * 0.46, len * 0.48, -0.15, 0, Math.PI * 2);
+        g.ellipse(thick * 0.14, len * 0.05, thick * 0.5, len * 0.54, 0.12, 0, Math.PI * 2);
+        g.ellipse(thick * 0.04, len * 0.42, thick * 0.42, len * 0.44, -0.1, 0, Math.PI * 2);
+        g.fill();
+
+        // Warm bark highlight curve
+        g.strokeStyle = '#8b572a';
+        g.lineWidth = Math.max(1.1, 1.3 * scale);
+        g.lineCap = 'round';
+        g.beginPath();
+        g.moveTo(-thick * 0.08, -len * 0.8);
+        g.quadraticCurveTo(thick * 0.46, -len * 0.2 + (hB - 0.5) * 4, -thick * 0.02, len * 0.75);
+        g.stroke();
+
+        // Intertwined dark twig spikes / thorns poking outward slightly
+        for (let k = -1; k <= 1; k++) {
+          const tyOff = k * len * 0.58 + (hA - 0.5) * 3;
+          const tipLen = thick * (0.95 + ((k + 2) % 2) * 0.28 + hB * 0.2);
+          g.fillStyle = '#4a2511';
+          g.beginPath();
+          g.moveTo(0, tyOff - 2.2 * scale);
+          g.lineTo(tipLen, tyOff + (k * 1.4) * scale);
+          g.lineTo(0, tyOff + 2.2 * scale);
+          g.closePath();
+          g.fill();
+
+          g.fillStyle = '#c8a27a';
+          g.beginPath();
+          g.moveTo(tipLen * 0.55, tyOff - 0.9 * scale);
+          g.lineTo(tipLen, tyOff + (k * 1.4) * scale);
+          g.lineTo(tipLen * 0.55, tyOff + 0.9 * scale);
+          g.closePath();
+          g.fill();
+        }
+        g.restore();
+      };
+
+      const edgeDirs: Array<[number, number]> = [
+        [0, -1],
+        [0, 1],
+        [-1, 0],
+        [1, 0],
+      ];
+      for (let ty = 1; ty < tiles - 1; ty++) {
+        for (let tx = 1; tx < tiles - 1; tx++) {
+          if (this.map.tiles[ty * tiles + tx] !== 2) continue;
+          for (let d = 0; d < edgeDirs.length; d++) {
+            const [dx, dy] = edgeDirs[d];
+            const nx = tx + dx;
+            const ny = ty + dy;
+            if (nx < 0 || ny < 0 || nx >= tiles || ny >= tiles) continue;
+            const nt = this.map.tiles[ny * tiles + nx];
+            if (nt === 2) continue;
+            // Draw two overlapping briar clumps along every exposed rock edge so it reads as a continuous thorn hedge
+            const ex = (tx + 0.5 + dx * 0.48) * S;
+            const ey = (ty + 0.5 + dy * 0.48) * S;
+            const px = -dy * S * 0.26;
+            const py = dx * S * 0.26;
+            const baseSeed = ty * 97 + tx * 31 + d * 13;
+            drawThornBush(ex - px, ey - py, dx, dy, baseSeed);
+            drawThornBush(ex + px, ey + py, dx, dy, baseSeed + 7);
+          }
         }
       }
     }
@@ -3612,6 +4146,24 @@ export class GameEngine {
     if (!myPlayer) return;
 
     if (mode === 'placeBuilding' && buildDefId) {
+      if (this.isTutorialActive() && !this.isTutorialFreePlay()) {
+        const expected =
+          this.tutorialStep === 'build_warren'
+            ? 'm_supply'
+            : this.tutorialStep === 'build_wolf_den'
+            ? 'm_barracks'
+            : null;
+        if (buildDefId !== expected) {
+          this.warnTutorialLocked(
+            expected === 'm_supply'
+              ? 'Build a Warren [C] first!'
+              : expected === 'm_barracks'
+              ? 'Build a Wolf Den [R] first!'
+              : 'Follow the tutorial step first!'
+          );
+          return;
+        }
+      }
       const def = BUILDING_DEFS[buildDefId];
       if (!def) return;
       if (builders.length === 0 && selectedOwned.some((u) => UNIT_DEFS[u.defId]?.cannotBuild)) {
@@ -3673,6 +4225,16 @@ export class GameEngine {
 
   public uiOpenBuildMenu(category: 'general' | 'special' | null) {
     if (this.phase !== 'PLAYING' || (!this.isReplayMode && this.sim.startCountdown > 0)) return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay() && category !== null) {
+      const allowGeneral =
+        this.tutorialStep === 'build_warren' || this.tutorialStep === 'build_wolf_den';
+      if (!allowGeneral || category !== 'general') {
+        this.warnTutorialLocked(
+          allowGeneral ? 'Open General Buildings [B]!' : 'Follow the tutorial step first!'
+        );
+        return;
+      }
+    }
     if (category !== null) {
       const builders = this.getSelectedOwnedUnits().filter(
         (u) => UNIT_DEFS[u.defId]?.isWorker && !UNIT_DEFS[u.defId]?.cannotBuild
@@ -3719,6 +4281,20 @@ export class GameEngine {
 
   public uiUnitOrder(order: 'stop' | 'hold' | 'attackMove' | 'patrol' | 'gatherNearest') {
     if (!this.isReplayMode && this.sim.startCountdown > 0) return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay()) {
+      if (this.tutorialStep === 'press_qf' && order === 'attackMove' && this.tutorialQfStage.q) {
+        this.tutorialQfStage.f = true;
+      } else {
+        this.warnTutorialLocked(
+          this.tutorialStep === 'press_qf'
+            ? this.tutorialQfStage.q
+              ? 'Press [F] to Attack-Move!'
+              : 'Press [Q] first to select your army!'
+            : 'Follow the tutorial step first!'
+        );
+        return;
+      }
+    }
     const units = this.getSelectedOwnedUnits();
     if (units.length === 0) return;
     this.pendingBuildDefId = null;
@@ -3742,6 +4318,10 @@ export class GameEngine {
 
   public uiSelectAllArmy() {
     if (this.phase !== 'PLAYING') return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay() && this.tutorialStep !== 'press_qf') {
+      this.warnTutorialLocked('Follow the tutorial step first!');
+      return;
+    }
     const activeTeam = this.sim.isSandbox
       ? (this.getSelectedOwnedUnits()[0]?.owner ?? this.getSelectedOwnedBuildings()[0]?.owner ?? this.mySlot)
       : this.mySlot;
@@ -3756,6 +4336,9 @@ export class GameEngine {
     this.selectedBuildingIds = [];
     this.commandMode = 'normal';
     this.buildMenuCategory = null;
+    if (this.isTutorialActive() && this.tutorialStep === 'press_qf' && !this.tutorialStepCompleted) {
+      this.tutorialQfStage.q = true;
+    }
     sound.select(this.getMyPlayer().race);
     this.emitHud();
   }
@@ -4041,6 +4624,31 @@ export class GameEngine {
 
   public uiTrainUnit(unitDefId: string) {
     if (!this.isReplayMode && this.sim.startCountdown > 0) return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay()) {
+      const expected =
+        this.tutorialStep === 'train_beaver'
+          ? 'm_beaver'
+          : this.tutorialStep === 'train_wolf'
+          ? 'm_wolf'
+          : null;
+      if (unitDefId !== expected) {
+        this.warnTutorialLocked(
+          expected === 'm_beaver'
+            ? 'Train a Beaver [2] — not that unit!'
+            : expected === 'm_wolf'
+            ? 'Train a Grey Wolf [1]!'
+            : 'Follow the tutorial step first!'
+        );
+        return;
+      }
+      // Prevent queuing extras during the single-unit tutorial steps
+      const alreadyHas =
+        this.sim.units.some((u) => u.owner === 0 && u.defId === unitDefId && u.hp > 0) ||
+        this.sim.buildings.some(
+          (b) => b.owner === 0 && b.queue.some((q) => q.kind === 'unit' && q.defId === unitDefId)
+        );
+      if (alreadyHas) return;
+    }
     const candidates = this.getSelectedOwnedBuildings().filter(
       (b) => b.isComplete && (BUILDING_DEFS[b.defId].trains ?? []).includes(unitDefId)
     );
@@ -4070,6 +4678,10 @@ export class GameEngine {
 
   public uiResearchUpgrade(upgradeId: string) {
     if (!this.isReplayMode && this.sim.startCountdown > 0) return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay()) {
+      this.warnTutorialLocked('Follow the tutorial step first!');
+      return;
+    }
     const candidates = this.getSelectedOwnedBuildings().filter(
       (b) => b.isComplete && (BUILDING_DEFS[b.defId].upgrades ?? []).includes(upgradeId)
     );
@@ -4105,6 +4717,7 @@ export class GameEngine {
 
   public uiCancelQueueItem(index: number, queueKind: 'unit' | 'upgrade' = 'unit', buildingId?: number) {
     if (!this.isReplayMode && this.sim.startCountdown > 0) return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay()) return;
     const b =
       buildingId !== undefined
         ? this.getSelectedOwnedBuildings().find((x) => x.id === buildingId)
@@ -4118,6 +4731,7 @@ export class GameEngine {
 
   public uiCancelBuilding() {
     if (!this.isReplayMode && this.sim.startCountdown > 0) return;
+    if (this.isTutorialActive() && !this.isTutorialFreePlay()) return;
     const incomplete = this.getSelectedOwnedBuildings().filter((b) => !b.isComplete);
     if (incomplete.length === 0) return;
     const cancelledIds = new Set<number>();
@@ -4226,10 +4840,21 @@ export class GameEngine {
     }
 
     // Solo mode runs GameSimulation locally at 60fps
+    this.tutorialBaseAnimTime += dt;
+    if (this.isTutorialActive() && this.tutorialPaused) {
+      this.updateTutorial(dt);
+      this.hudSyncTimer -= dt;
+      if (this.hudSyncTimer <= 0) {
+        this.hudSyncTimer = 0.1;
+        this.emitHud();
+      }
+      return;
+    }
+
     const prevCdDigit = Math.ceil(this.sim.startCountdown);
     this.sim.update(dt);
     const nextCdDigit = Math.ceil(this.sim.startCountdown);
-    if (!this.sim.isSandbox && prevCdDigit > 0 && nextCdDigit !== prevCdDigit) {
+    if (!this.sim.isSandbox && !this.sim.isTutorial && prevCdDigit > 0 && nextCdDigit !== prevCdDigit) {
       if (nextCdDigit > 0) {
         sound.countdownTick(nextCdDigit);
       } else {
@@ -4251,8 +4876,16 @@ export class GameEngine {
     this.updateParticles(dt);
     this.maybeRecordReplayFrame(dt);
 
+    if (this.isTutorialActive()) {
+      this.updateTutorial(dt);
+    }
+
     const myPlayer = this.getMyPlayer();
     if (this.sim.matchEnded) {
+      if (this.isTutorialActive() && myPlayer && this.sim.winnerTeam != null && myPlayer.team === this.sim.winnerTeam) {
+        this.tutorialStep = 'complete';
+        this.tutorialStepCompleted = true;
+      }
       this.recordReplayFrame(true);
       this.phase =
         myPlayer && this.sim.winnerTeam != null && myPlayer.team === this.sim.winnerTeam
@@ -4277,7 +4910,95 @@ export class GameEngine {
     }
   }
 
+  private updateTutorial(dt: number) {
+    if (this.tutorialStepCompleted) {
+      this.tutorialAdvanceTimer -= dt;
+      if (this.tutorialAdvanceTimer <= 0) {
+        this.advanceTutorialStep();
+      }
+      return;
+    }
+
+    if (this.tutorialStep === 'scroll') {
+      const movedX = this.camX - this.tutorialPrevCamX;
+      const movedY = this.camY - this.tutorialPrevCamY;
+      if (movedX < -1.5) this.tutorialScrollDirs.left = true;
+      if (movedX > 1.5) this.tutorialScrollDirs.right = true;
+      if (movedY < -1.5) this.tutorialScrollDirs.up = true;
+      if (movedY > 1.5) this.tutorialScrollDirs.down = true;
+      this.tutorialPrevCamX = this.camX;
+      this.tutorialPrevCamY = this.camY;
+      const d = this.tutorialScrollDirs;
+      if (d.up && d.down && d.left && d.right) {
+        this.completeTutorialStep(1.15);
+      }
+    } else if (this.tutorialStep === 'train_beaver') {
+      const hasBeaver = this.sim.units.some((u) => u.owner === 0 && u.defId === 'm_beaver' && u.hp > 0);
+      if (hasBeaver && (!this.tutorialHasBeaverAtStepStart || hasBeaver)) {
+        this.completeTutorialStep(1.1);
+      }
+    } else if (this.tutorialStep === 'build_warren') {
+      const hasWarren = this.sim.buildings.some((b) => b.owner === 0 && b.defId === 'm_supply' && b.isComplete);
+      if (hasWarren) {
+        this.completeTutorialStep(1.1);
+      }
+    } else if (this.tutorialStep === 'build_wolf_den') {
+      const hasDen = this.sim.buildings.some((b) => b.owner === 0 && b.defId === 'm_barracks' && b.isComplete);
+      if (hasDen) {
+        this.completeTutorialStep(1.1);
+      }
+    } else if (this.tutorialStep === 'train_wolf') {
+      const hasWolf = this.sim.units.some((u) => u.owner === 0 && u.defId === 'm_wolf' && u.hp > 0);
+      if (hasWolf && (!this.tutorialHasWolfAtStepStart || hasWolf)) {
+        this.completeTutorialStep(1.1);
+      }
+    } else if (this.tutorialStep === 'incoming_raid') {
+      const ants = this.sim.units.filter((u) => this.tutorialRaidAntIds.includes(u.id) && u.hp > 0);
+      if (ants.length === 0) {
+        this.tutorialStep = 'watch_battle';
+        this.completeTutorialStep(0.9);
+        return;
+      }
+      // Pause as soon as any attacking ant enters the player's visible frame (fog + camera rect),
+      // or auto-frame them if they have already walked right into the player's vision offscreen.
+      const rect = this.mainCanvas.getBoundingClientRect();
+      const viewW = rect.width / this.zoom;
+      const viewH = Math.max(120, (rect.height - 168) / this.zoom);
+      const visibleAnt = ants.find((ant) => this.sim.isPointVisibleToSlot(0, ant.x, ant.y));
+      const anyInFrame = ants.some((ant) => {
+        const visibleInFog = this.sim.isPointVisibleToSlot(0, ant.x, ant.y);
+        const inCamera =
+          ant.x >= this.camX + 24 &&
+          ant.x <= this.camX + viewW - 24 &&
+          ant.y >= this.camY + 60 &&
+          ant.y <= this.camY + viewH - 16;
+        return visibleInFog && inCamera;
+      });
+      if (anyInFrame) {
+        this.advanceTutorialStep();
+      } else if (visibleAnt) {
+        const playerHq = this.sim.buildings.find((b) => b.owner === 0 && BUILDING_DEFS[b.defId]?.isHq);
+        const distToHq = playerHq ? Math.hypot(visibleAnt.x - playerHq.x, visibleAnt.y - playerHq.y) : 0;
+        if (distToHq <= 240) {
+          this.centerCameraOn(visibleAnt.x, visibleAnt.y);
+          this.advanceTutorialStep();
+        }
+      }
+    } else if (this.tutorialStep === 'watch_battle') {
+      const antsAlive = this.sim.units.filter((u) => this.tutorialRaidAntIds.includes(u.id) && u.hp > 0);
+      if (antsAlive.length === 0) {
+        this.completeTutorialStep(1.2);
+      }
+    } else if (this.tutorialStep === 'attack_base') {
+      const enemyLeft = this.sim.buildings.filter((b) => b.owner === 1 && b.hp > 0).length;
+      if (enemyLeft === 0) {
+        this.completeTutorialStep(1.0);
+      }
+    }
+  }
+
   private updateCamera(dt: number) {
+    if (this.phase !== 'PLAYING' || this.tutorialPaused) return;
     const panSpeed = (620 * this.cameraSpeedMultiplier) / this.zoom;
     let dx = 0;
     let dy = 0;
@@ -4286,7 +5007,43 @@ export class GameEngine {
     if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) dy -= 1;
     if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) dy += 1;
 
+    // Screen edge & corner cursor scrolling (never fires when hovering over hotbar, minimap, top bar, or modals)
+    if (this.mouseInsideViewport && !this.mouseOverHud && !this.isMiddlePanning && !this.isBoxSelecting) {
+      const rect = this.mainCanvas.getBoundingClientRect();
+      if (rect.width > 120 && rect.height > 120) {
+        const edgeMargin = 32;
+        const cornerMargin = 72;
+        const hudBottom = this.isReplayMode ? 0 : 168;
+        const playBottom = rect.height - hudBottom;
+        const sx = this.mouseScreenX;
+        const sy = this.mouseScreenY;
+
+        if (sx >= 0 && sx <= rect.width && sy >= 0 && sy <= playBottom) {
+          const nearLeftEdge = sx <= edgeMargin;
+          const nearRightEdge = sx >= rect.width - edgeMargin;
+          const nearTopEdge = sy <= edgeMargin;
+          const nearBottomEdge = sy >= playBottom - edgeMargin;
+
+          const inTopLeftCorner = sx <= cornerMargin && sy <= cornerMargin;
+          const inTopRightCorner = sx >= rect.width - cornerMargin && sy <= cornerMargin;
+          const inBottomLeftCorner = sx <= cornerMargin && sy >= playBottom - cornerMargin;
+          const inBottomRightCorner = sx >= rect.width - cornerMargin && sy >= playBottom - cornerMargin;
+
+          if (nearLeftEdge || inTopLeftCorner || inBottomLeftCorner) dx -= 1;
+          if (nearRightEdge || inTopRightCorner || inBottomRightCorner) dx += 1;
+          if (nearTopEdge || inTopLeftCorner || inTopRightCorner) dy -= 1;
+          if (nearBottomEdge || inBottomLeftCorner || inBottomRightCorner) dy += 1;
+        }
+      }
+    }
+
     if (dx !== 0 || dy !== 0) {
+      if (this.isTutorialActive() && this.tutorialStep === 'scroll' && !this.tutorialStepCompleted) {
+        if (dx < 0) this.tutorialScrollDirs.left = true;
+        if (dx > 0) this.tutorialScrollDirs.right = true;
+        if (dy < 0) this.tutorialScrollDirs.up = true;
+        if (dy > 0) this.tutorialScrollDirs.down = true;
+      }
       const len = Math.hypot(dx, dy);
       this.camX += (dx / len) * panSpeed * dt;
       this.camY += (dy / len) * panSpeed * dt;
@@ -8375,6 +9132,105 @@ export class GameEngine {
       ctx.strokeRect(x, y, bw, bh);
     }
 
+    // 11b. Animated Tutorial World-Space Arrow / Direction Beacon
+    const tutTarget = this.getTutorialWorldTarget();
+    if (tutTarget) {
+      const rect = this.mainCanvas.getBoundingClientRect();
+      const sx = (tutTarget.x - this.camX) * this.zoom;
+      const sy = (tutTarget.y - this.camY) * this.zoom;
+      const bob = Math.sin(this.tutorialBaseAnimTime * 5.2) * 8;
+      const accent = tutTarget.color ?? '#fbd85d';
+      const maxPlayY = rect.height - 180;
+      const onScreen = sx >= 28 && sx <= rect.width - 28 && sy >= 56 && sy <= maxPlayY;
+
+      ctx.save();
+      if (onScreen) {
+        const ax = sx;
+        const ay = sy - 14 + bob;
+        // Glowing pulsing ring around target spot
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.6 + 0.3 * Math.sin(this.tutorialBaseAnimTime * 6);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(sx, sy + 28 * this.zoom * 0.55, 18 + Math.sin(this.tutorialBaseAnimTime * 5) * 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        // Bold downward arrow pointer
+        ctx.fillStyle = accent;
+        ctx.strokeStyle = '#1b1408';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay + 18);
+        ctx.lineTo(ax - 15, ay - 2);
+        ctx.lineTo(ax - 6, ay - 2);
+        ctx.lineTo(ax - 6, ay - 26);
+        ctx.lineTo(ax + 6, ay - 26);
+        ctx.lineTo(ax + 6, ay - 2);
+        ctx.lineTo(ax + 15, ay - 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp pill label above arrow
+        ctx.font = 'bold 12px sans-serif';
+        const tw = ctx.measureText(tutTarget.label).width;
+        const lw = tw + 16;
+        const lx = ax - lw / 2;
+        const ly = ay - 52;
+        ctx.fillStyle = 'rgba(20,16,9,0.94)';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, lw, 22, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = accent;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tutTarget.label, ax, ly + 11.5);
+      } else if (tutTarget.isDirectionOnly) {
+        // Clamp directional indicator to screen edge pointing toward top-right Insect base
+        const cx = rect.width * 0.5;
+        const cy = Math.max(90, maxPlayY * 0.5);
+        const angle = Math.atan2(sy - cy, sx - cx);
+        const padX = Math.max(60, rect.width * 0.5 - 64);
+        const padY = Math.max(60, maxPlayY * 0.5 - 72);
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const scale = Math.min(
+          Math.abs(cos) > 0.001 ? padX / Math.abs(cos) : Infinity,
+          Math.abs(sin) > 0.001 ? padY / Math.abs(sin) : Infinity
+        );
+        const ex = cx + cos * scale;
+        const ey = cy + sin * scale;
+
+        ctx.translate(ex, ey);
+        ctx.rotate(angle);
+        ctx.fillStyle = accent;
+        ctx.strokeStyle = '#1b1408';
+        ctx.lineWidth = 2.5;
+        const push = Math.sin(this.tutorialBaseAnimTime * 5) * 4;
+        ctx.beginPath();
+        ctx.moveTo(18 + push, 0);
+        ctx.lineTo(-8 + push, -12);
+        ctx.lineTo(-4 + push, 0);
+        ctx.lineTo(-8 + push, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.rotate(-angle);
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillStyle = '#fecaca';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 3;
+        ctx.textAlign = 'center';
+        ctx.strokeText('ENEMY BASE', 0, 22);
+        ctx.fillText('ENEMY BASE', 0, 22);
+      }
+      ctx.restore();
+    }
+
     // 12. Render Pixel Minimap
     this.renderMinimap();
   }
@@ -10533,6 +11389,19 @@ export class GameEngine {
           mctx.fillStyle = fog === 2 ? '#599b4f' : fog === 1 ? '#32592c' : '#1e371a';
         }
         mctx.fillRect(tx * scaleX, ty * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+        if (this.mapId === 'thorn_maze' && tile === 2) {
+          const topOpen = ty > 0 && this.map.tiles[(ty - 1) * tiles + tx] !== 2;
+          const botOpen = ty < tiles - 1 && this.map.tiles[(ty + 1) * tiles + tx] !== 2;
+          const leftOpen = tx > 0 && this.map.tiles[ty * tiles + (tx - 1)] !== 2;
+          const rightOpen = tx < tiles - 1 && this.map.tiles[ty * tiles + (tx + 1)] !== 2;
+          if (topOpen || botOpen || leftOpen || rightOpen) {
+            mctx.fillStyle = fog === 2 ? '#7c4521' : fog === 1 ? '#5c3317' : '#3b2110';
+            if (topOpen) mctx.fillRect(tx * scaleX, ty * scaleY, Math.ceil(scaleX), 1);
+            if (botOpen) mctx.fillRect(tx * scaleX, (ty + 1) * scaleY - 1, Math.ceil(scaleX), 1);
+            if (leftOpen) mctx.fillRect(tx * scaleX, ty * scaleY, 1, Math.ceil(scaleY));
+            if (rightOpen) mctx.fillRect((tx + 1) * scaleX - 1, ty * scaleY, 1, Math.ceil(scaleY));
+          }
+        }
       }
     }
 
@@ -11106,6 +11975,32 @@ export class GameEngine {
       if (this.commandMode === 'attackMove') {
         const units = this.getSelectedOwnedUnits();
         if (units.length > 0) {
+          if (this.isTutorialActive() && this.tutorialStep === 'press_qf' && !this.tutorialStepCompleted) {
+            const ants = this.sim.units.filter((u) => this.tutorialRaidAntIds.includes(u.id) && u.hp > 0);
+            let clickOk = true;
+            if (ants.length > 0) {
+              const ax = ants.reduce((s, a) => s + a.x, 0) / ants.length;
+              const ay = ants.reduce((s, a) => s + a.y, 0) / ants.length;
+              // Allow clicking anywhere in the general direction of the ants (generous 280px radius)
+              clickOk = Math.hypot(wpos.x - ax, wpos.y - ay) <= 320 || wpos.x >= this.camX + 120;
+            }
+            if (!clickOk) {
+              this.warnTutorialLocked('Click in the general direction of the enemy Soldier Ants!');
+              return;
+            }
+            this.tutorialQfStage.click = true;
+            this.dispatchCommand({
+              type: 'attackMove',
+              unitIds: units.map((u) => u.id),
+              x: wpos.x,
+              y: wpos.y,
+            });
+            this.commandMode = 'normal';
+            this.tutorialPaused = false;
+            this.completeTutorialStep(1.1);
+            this.emitHud();
+            return;
+          }
           const canTargetOwner = (attackerOwner: PlayerSlot, targetOwner: PlayerSlot) =>
             attackerOwner === targetOwner || !this.sim.areAllies(attackerOwner, targetOwner);
           const targetUnit = this.pickUnitAt(
@@ -11246,6 +12141,12 @@ export class GameEngine {
     const rect = this.mainCanvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+    this.mouseInsideViewport =
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
+    this.mouseOverHud = e.target !== this.mainCanvas;
     if (this.isMiddlePanning) {
       this.camX -= (sx - this.panStartX) / this.zoom;
       this.camY -= (sy - this.panStartY) / this.zoom;
@@ -11815,6 +12716,10 @@ export class GameEngine {
   }
 
   private handleRightClick(wx: number, wy: number) {
+    if (this.isTutorialActive() && !this.isTutorialFreePlay()) {
+      this.warnTutorialLocked('Follow the tutorial step first!');
+      return;
+    }
     if (this.isReplayMode || this.sim.startCountdown > 0) return;
     const selBs = this.getSelectedOwnedBuildings();
     if (selBs.length > 0) {
@@ -12175,6 +13080,9 @@ export class GameEngine {
       }
 
       if (e.code === 'Escape') {
+        if (this.isTutorialActive() && this.tutorialPaused) {
+          return;
+        }
         if (this.isWallDragging) {
           this.isWallDragging = false;
           this.wallDragTiles = [];
@@ -12209,6 +13117,15 @@ export class GameEngine {
           this.wallDragTiles[0].orientation = this.wallBuildOrientation;
         }
         this.emitHud();
+        return;
+      }
+
+      if (this.isTutorialActive() && this.tutorialPaused && this.tutorialStep === 'press_qf') {
+        if (e.code === 'KeyQ') {
+          this.uiSelectAllArmy();
+        } else if (e.code === 'KeyF') {
+          this.uiUnitOrder('attackMove');
+        }
         return;
       }
 
@@ -12459,8 +13376,15 @@ export class GameEngine {
     this.heldKeys.delete(e.code);
   };
 
+  private handleMouseLeaveDoc = () => {
+    this.mouseInsideViewport = false;
+    this.mouseOverHud = true;
+  };
+
   private handleBlur = () => {
     this.heldKeys.clear();
+    this.mouseInsideViewport = false;
+    this.mouseOverHud = true;
     this.isBoxSelecting = false;
     this.isMiddlePanning = false;
     this.isWallDragging = false;
@@ -12476,6 +13400,7 @@ export class GameEngine {
     this.mainCanvas.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('mouseup', this.handleMouseUp);
+    document.documentElement.addEventListener('mouseleave', this.handleMouseLeaveDoc);
     this.mainCanvas.addEventListener('wheel', this.handleWheel, { passive: false });
     this.mainCanvas.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('keydown', this.handleKeyDown);
@@ -12487,6 +13412,7 @@ export class GameEngine {
     this.mainCanvas.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mouseup', this.handleMouseUp);
+    document.documentElement.removeEventListener('mouseleave', this.handleMouseLeaveDoc);
     this.mainCanvas.removeEventListener('wheel', this.handleWheel);
     this.mainCanvas.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('keydown', this.handleKeyDown);
@@ -12772,6 +13698,8 @@ export class GameEngine {
       muted: sound.muted,
       testMode: !this.isOnline && this.sim.testMode,
       isSandbox: !this.isOnline && this.sim.isSandbox,
+      isTutorial: this.isTutorialActive(),
+      tutorial: this.buildTutorialSnapshot(),
       hasReplay: this.replayFrames.length > 1,
       isReplay: this.isReplayMode,
       replayPlaying: this.replayPlaying,

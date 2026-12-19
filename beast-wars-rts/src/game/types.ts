@@ -546,6 +546,31 @@ export interface PlayerState {
   };
 }
 
+export type TutorialStep =
+  | 'scroll'
+  | 'train_beaver'
+  | 'build_warren'
+  | 'build_wolf_den'
+  | 'train_wolf'
+  | 'incoming_raid'
+  | 'press_qf'
+  | 'watch_battle'
+  | 'attack_base'
+  | 'complete';
+
+export interface TutorialSnapshot {
+  step: TutorialStep;
+  title: string;
+  instruction: string;
+  subText?: string;
+  stepCompleted: boolean;
+  isPausedForPrompt: boolean;
+  scrollDirs?: { up: boolean; down: boolean; left: boolean; right: boolean };
+  qfStage?: { q: boolean; f: boolean; click: boolean };
+  arrowTarget?: string | null;
+  enemyBuildingsLeft?: number;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   timeElapsed: number;
@@ -694,6 +719,8 @@ export interface HudSnapshot {
   muted: boolean;
   testMode?: boolean;
   isSandbox?: boolean;
+  isTutorial?: boolean;
+  tutorial?: TutorialSnapshot | null;
   sandboxSpawnTarget?: { kind: 'unit' | 'building'; defId: string; team: PlayerSlot } | null;
   hasReplay?: boolean;
   isReplay?: boolean;

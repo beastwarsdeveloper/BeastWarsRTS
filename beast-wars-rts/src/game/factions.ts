@@ -35,7 +35,7 @@ export const MAPS: MapMeta[] = [
   { id: 'green_meadow', name: 'Green Meadow', subtitle: 'Open field, few obstacles' },
   { id: 'twin_rivers', name: 'Twin Rivers', subtitle: 'Two rivers, cross at the fords' },
   { id: 'canyon_pass', name: 'Canyon Pass', subtitle: 'Rock walls and narrow passes' },
-  { id: 'thorn_maze', name: 'Thorn Maze', subtitle: 'Rock labyrinth with razor thorns and many berry pockets' },
+  { id: 'thorn_maze', name: 'Thorn Maze', subtitle: 'Full thorn-lined rock labyrinth with spacious berry clearings' },
   { id: 'sunken_swamp', name: 'Sunken Swamp', subtitle: 'Large flooded marsh with island berry bases' },
   { id: 'sunlit_bowl', name: 'Clover Bowl', subtitle: 'Compact meadow arena dotted with lucky four-leaf clovers' },
   { id: 'split_isle', name: 'Four Falls', subtitle: 'Four edge waterfalls feed river islands and wide bridges' },
