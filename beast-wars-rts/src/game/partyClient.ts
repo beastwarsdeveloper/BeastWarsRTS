@@ -240,12 +240,23 @@ export class PartyClient {
     });
   }
 
+  private clearActiveSession() {
+    this.session = null;
+    this.quickMatchSession = null;
+    this.isQueued = false;
+    this.pendingQueue = [];
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   public cancelMatchmaking() {
     if (!this.isQueued || this.quickMatchSession) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.rawSend({ type: 'matchmaking:cancel' });
     }
-    this.disposeSession();
+    this.clearActiveSession();
     this.handlers.onQuickMatchUpdate?.(null, null);
   }
 
@@ -258,7 +269,7 @@ export class PartyClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.rawSend({ type: 'matchmaking:leave' });
     }
-    this.disposeSession();
+    this.clearActiveSession();
     this.handlers.onQuickMatchUpdate?.(null, null);
   }
 
@@ -295,7 +306,7 @@ export class PartyClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.rawSend({ type: 'party:leave' });
     }
-    this.disposeSession();
+    this.clearActiveSession();
     this.handlers.onPartyUpdate(null, null);
   }
 

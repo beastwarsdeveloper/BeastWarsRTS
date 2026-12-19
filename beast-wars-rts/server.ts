@@ -73,6 +73,9 @@ interface PartyRoom {
   members: PartyMember[];
   sim: GameSimulation | null;
   tickInterval: ReturnType<typeof setInterval> | null;
+  outcomeRecorded: boolean;
+  lastEloDeltas?: Partial<Record<PlayerSlot, number>>;
+  lastNewElos?: Partial<Record<PlayerSlot, number>>;
   lastActivityAt: number;
 }
 
@@ -123,6 +126,9 @@ interface QuickMatchRoom {
   revealTimer: ReturnType<typeof setTimeout> | null;
   sim: GameSimulation | null;
   tickInterval: ReturnType<typeof setInterval> | null;
+  outcomeRecorded: boolean;
+  lastEloDeltas?: Partial<Record<PlayerSlot, number>>;
+  lastNewElos?: Partial<Record<PlayerSlot, number>>;
   lastActivityAt: number;
 }
 
@@ -406,7 +412,7 @@ function assignUniqueFallbackName(preferred: string, excludeProfileId?: string |
     const candidate = `${trimmedBase}${suffix}`;
     if (!isNameTakenByOther(candidate, excludeProfileId)) return candidate;
   }
-  return `Beast_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  return `Commander_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
 function sendMsg(ws: WebSocket | null, msg: ServerWsMessage): void {
@@ -471,6 +477,29 @@ function cleanupRoom(room: PartyRoom): void {
   parties.delete(room.code);
 }
 
+function finalizePartyMatch(room: PartyRoom): void {
+  if (!room.sim || !room.sim.matchEnded || room.outcomeRecorded) return;
+  room.outcomeRecorded = true;
+  room.status = 'ENDED';
+  // Only Quick Match awards or deducts Elo; custom party matches are unranked for Elo
+  const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, false);
+  room.lastEloDeltas = eloDeltas;
+  room.lastNewElos = newElos;
+  for (const m of room.members) {
+    if (m.leftRoom || !m.connected || !m.ws) continue;
+    sendMsg(m.ws, {
+      type: 'match:ended',
+      winnerSlot: room.sim.winnerSlot,
+      winnerTeam: room.sim.winnerTeam,
+      snapshot: room.sim.getSnapshotFor(m.slot),
+      eloDeltas,
+      newElos,
+    });
+  }
+  stopRoomLoop(room);
+  broadcastPartyState(room);
+}
+
 function removeMemberFromRoom(room: PartyRoom, slot: PlayerSlot): void {
   if (room.status === 'IN_GAME' && room.sim) {
     const member = room.members.find((m) => m.slot === slot);
@@ -485,26 +514,27 @@ function removeMemberFromRoom(room: PartyRoom, slot: PlayerSlot): void {
     }
     member.connected = false;
     member.leftRoom = true;
-    if (!room.sim.matchEnded) {
-      room.sim.applyCommand(slot, { type: 'surrender' });
-    }
     const remaining = room.members.filter((m) => !m.leftRoom);
-    if (remaining.length === 0) {
-      if (room.sim.matchEnded) {
-        const allowElo = room.sim.aiControllers.length === 0;
-        applyMatchOutcomeAndElo(room.members, room.sim, allowElo);
-      }
-      cleanupRoom(room);
-      return;
-    }
-    if (member.isHost) {
+    if (member.isHost && remaining.length > 0) {
       member.isHost = false;
       const nextHost = remaining.find((m) => m.connected) ?? remaining[0];
       nextHost.isHost = true;
       nextHost.ready = true;
       room.hostSlot = nextHost.slot;
     }
-    broadcastPartyState(room);
+    if (!room.outcomeRecorded && !room.sim.matchEnded) {
+      room.sim.applyCommand(slot, { type: 'surrender' });
+    }
+    if (!room.outcomeRecorded && room.sim.matchEnded) {
+      finalizePartyMatch(room);
+    }
+    if (remaining.length === 0) {
+      cleanupRoom(room);
+      return;
+    }
+    if (room.status === 'IN_GAME') {
+      broadcastPartyState(room);
+    }
     return;
   }
 
@@ -549,14 +579,26 @@ function applyMatchOutcomeAndElo(
   const eloDeltas: Partial<Record<PlayerSlot, number>> = {};
   const newElos: Partial<Record<PlayerSlot, number>> = {};
 
-  // Always record win/loss and faction stats for authenticated human profiles
+  const isDraw = sim.winnerTeam == null && sim.winnerSlot == null;
+  if (isDraw) {
+    for (const m of members) {
+      const prof = m.profileId ? profiles.get(m.profileId) : undefined;
+      newElos[m.slot] = prof ? prof.elo : m.elo;
+      eloDeltas[m.slot] = 0;
+    }
+    return { eloDeltas, newElos };
+  }
+
+  // Always record win/loss and faction stats once per authenticated human profile
+  const recordedProfileIds = new Set<string>();
   for (const m of members) {
     const simPlayer = sim.getPlayer(m.slot);
     if (!simPlayer) continue;
     const team = simPlayer.team ?? m.team;
     const won = sim.winnerTeam != null ? team === sim.winnerTeam : m.slot === sim.winnerSlot;
     const prof = m.profileId ? profiles.get(m.profileId) : undefined;
-    if (prof) {
+    if (prof && !recordedProfileIds.has(prof.profileId)) {
+      recordedProfileIds.add(prof.profileId);
       if (won) {
         prof.onlineWins += 1;
         prof.onlineFactionWins[simPlayer.race] = (prof.onlineFactionWins[simPlayer.race] ?? 0) + 1;
@@ -581,6 +623,7 @@ function applyMatchOutcomeAndElo(
     teamBuckets.set(team, list);
   }
 
+  const eloUpdatedProfileIds = new Set<string>();
   const canScoreElo = allowEloUpdate && sim.aiControllers.length === 0 && teamBuckets.size >= 2;
   if (canScoreElo) {
     const teamAvg = new Map<TeamId, { avg: number; won: boolean }>();
@@ -606,7 +649,8 @@ function applyMatchOutcomeAndElo(
         entry.m.elo = nextElo;
         eloDeltas[entry.m.slot] = actualDelta;
         newElos[entry.m.slot] = nextElo;
-        if (entry.m.profileId) {
+        if (entry.m.profileId && !eloUpdatedProfileIds.has(entry.m.profileId)) {
+          eloUpdatedProfileIds.add(entry.m.profileId);
           const prof = profiles.get(entry.m.profileId);
           if (prof) {
             prof.elo = nextElo;
@@ -624,8 +668,10 @@ function applyMatchOutcomeAndElo(
   }
 
   writeProfilesNow();
+  const pushedProfileIds = new Set<string>();
   for (const m of members) {
-    if (m.profileId) {
+    if (m.profileId && !pushedProfileIds.has(m.profileId)) {
+      pushedProfileIds.add(m.profileId);
       pushProfileState(m.profileId);
     }
   }
@@ -685,6 +731,9 @@ function startPartyMatch(room: PartyRoom): string | null {
 
   room.sim = sim;
   room.status = 'IN_GAME';
+  room.outcomeRecorded = false;
+  room.lastEloDeltas = undefined;
+  room.lastNewElos = undefined;
   room.lastActivityAt = Date.now();
 
   for (const m of room.members) {
@@ -707,20 +756,7 @@ function startPartyMatch(room: PartyRoom): string | null {
     room.lastActivityAt = Date.now();
 
     if (room.sim.matchEnded) {
-      room.status = 'ENDED';
-      const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, aiCount === 0);
-      for (const m of room.members) {
-        sendMsg(m.ws, {
-          type: 'match:ended',
-          winnerSlot: room.sim.winnerSlot,
-          winnerTeam: room.sim.winnerTeam,
-          snapshot: room.sim.getSnapshotFor(m.slot),
-          eloDeltas,
-          newElos,
-        });
-      }
-      stopRoomLoop(room);
-      broadcastPartyState(room);
+      finalizePartyMatch(room);
       return;
     }
 
@@ -853,6 +889,31 @@ function removeFromQueue(ws: WebSocket): boolean {
   return false;
 }
 
+function finalizeQuickMatch(room: QuickMatchRoom): void {
+  if (!room.sim || !room.sim.matchEnded || room.outcomeRecorded) return;
+  room.outcomeRecorded = true;
+  room.status = 'ENDED';
+  const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, true);
+  room.lastEloDeltas = eloDeltas;
+  room.lastNewElos = newElos;
+  for (const m of room.members) {
+    if (m.leftRoom || !m.connected || !m.ws) continue;
+    sendMsg(m.ws, {
+      type: 'match:ended',
+      winnerSlot: room.sim.winnerSlot,
+      winnerTeam: room.sim.winnerTeam,
+      snapshot: room.sim.getSnapshotFor(m.slot),
+      eloDeltas,
+      newElos,
+    });
+  }
+  if (room.tickInterval) {
+    clearInterval(room.tickInterval);
+    room.tickInterval = null;
+  }
+  broadcastQuickMatchState(room);
+}
+
 function removeQuickMatchMember(room: QuickMatchRoom, slot: PlayerSlot): void {
   if ((room.status === 'IN_GAME' || room.status === 'ENDED') && room.sim) {
     const member = room.members.find((m) => m.slot === slot);
@@ -867,13 +928,13 @@ function removeQuickMatchMember(room: QuickMatchRoom, slot: PlayerSlot): void {
     }
     member.connected = false;
     member.leftRoom = true;
-    if (room.status === 'IN_GAME' && !room.sim.matchEnded) {
+    if (room.status === 'IN_GAME' && !room.outcomeRecorded && !room.sim.matchEnded) {
       room.sim.applyCommand(slot, { type: 'surrender' });
     }
+    if (room.status === 'IN_GAME' && !room.outcomeRecorded && room.sim.matchEnded) {
+      finalizeQuickMatch(room);
+    }
     if (room.members.every((m) => m.leftRoom)) {
-      if (room.sim.matchEnded) {
-        applyMatchOutcomeAndElo(room.members, room.sim, true);
-      }
       cleanupQuickMatch(room);
       return;
     }
@@ -1015,6 +1076,9 @@ function startQuickMatchGame(room: QuickMatchRoom): void {
 
   room.sim = sim;
   room.status = 'IN_GAME';
+  room.outcomeRecorded = false;
+  room.lastEloDeltas = undefined;
+  room.lastNewElos = undefined;
   room.lastActivityAt = Date.now();
 
   for (const m of room.members) {
@@ -1038,23 +1102,7 @@ function startQuickMatchGame(room: QuickMatchRoom): void {
     room.lastActivityAt = Date.now();
 
     if (room.sim.matchEnded) {
-      room.status = 'ENDED';
-      const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, true);
-      for (const m of room.members) {
-        sendMsg(m.ws, {
-          type: 'match:ended',
-          winnerSlot: room.sim.winnerSlot,
-          winnerTeam: room.sim.winnerTeam,
-          snapshot: room.sim.getSnapshotFor(m.slot),
-          eloDeltas,
-          newElos,
-        });
-      }
-      if (room.tickInterval) {
-        clearInterval(room.tickInterval);
-        room.tickInterval = null;
-      }
-      broadcastQuickMatchState(room);
+      finalizeQuickMatch(room);
       return;
     }
 
@@ -1136,15 +1184,25 @@ function pickBestEloGroup(pool: QueueEntry[], mode: QuickMatchMode, now: number)
     }
   }
 
-  // Fallback: if anyone in queue waited >= 32s, pair the 4 oldest waiting players regardless of Elo
+  // Fallback: if anyone in queue waited >= 32s, pair the 4 oldest distinct-profile waiting players
   if (!bestWindowIndices) {
     const oldestWait = Math.max(...pool.map((p) => now - p.joinedAt));
     if (oldestWait < 32000) return null;
-    const oldestFour = pool
+    const byAge = pool
       .map((entry, idx) => ({ entry, idx }))
-      .sort((a, b) => a.entry.joinedAt - b.entry.joinedAt)
-      .slice(0, 4);
-    bestWindowIndices = oldestFour.map((w) => w.idx);
+      .sort((a, b) => a.entry.joinedAt - b.entry.joinedAt);
+    const seen = new Set<string>();
+    const pickedFour: Array<{ entry: QueueEntry; idx: number }> = [];
+    for (const item of byAge) {
+      if (item.entry.profileId) {
+        if (seen.has(item.entry.profileId)) continue;
+        seen.add(item.entry.profileId);
+      }
+      pickedFour.push(item);
+      if (pickedFour.length === 4) break;
+    }
+    if (pickedFour.length < 4) return null;
+    bestWindowIndices = pickedFour.map((w) => w.idx);
   }
 
   const removeDesc = [...bestWindowIndices].sort((a, b) => b - a);
@@ -1225,6 +1283,7 @@ function tryPopMatchmakingQueue(mode: QuickMatchMode): void {
     revealTimer: null,
     sim: null,
     tickInterval: null,
+    outcomeRecorded: false,
     lastActivityAt: now,
   };
 
@@ -1439,8 +1498,9 @@ function handleMessage(ws: WebSocket, raw: string): void {
       return;
     }
     const member = room.members.find((m) => m.token === token);
-    if (!member) {
-      sendMsg(ws, { type: 'party:error', message: 'Invalid matchmaking rejoin session.' });
+    if (!member || member.leftRoom) {
+      sendMsg(ws, { type: 'party:error', message: 'Matchmaking session is no longer active.' });
+      sendMsg(ws, { type: 'matchmaking:cancelled' });
       return;
     }
     if (member.disconnectTimer) {
@@ -1482,6 +1542,15 @@ function handleMessage(ws: WebSocket, raw: string): void {
         playerElos,
         snapshot: room.sim.getSnapshotFor(member.slot, true),
         isQuickMatch: true,
+      });
+    } else if (room.status === 'ENDED' && room.sim) {
+      sendMsg(ws, {
+        type: 'match:ended',
+        winnerSlot: room.sim.winnerSlot,
+        winnerTeam: room.sim.winnerTeam,
+        snapshot: room.sim.getSnapshotFor(member.slot, true),
+        eloDeltas: room.lastEloDeltas,
+        newElos: room.lastNewElos,
       });
     }
     broadcastQuickMatchState(room);
@@ -1554,6 +1623,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
       members: [hostMember],
       sim: null,
       tickInterval: null,
+      outcomeRecorded: false,
       lastActivityAt: Date.now(),
     };
 
@@ -1581,6 +1651,13 @@ function handleMessage(ws: WebSocket, raw: string): void {
     }
     if (room.status === 'IN_GAME') {
       sendMsg(ws, { type: 'party:error', message: 'That party battle has already started.' });
+      return;
+    }
+    if (room.status === 'ENDED') {
+      sendMsg(ws, {
+        type: 'party:error',
+        message: 'That party is finishing a match. Wait for the host to return to the lobby.',
+      });
       return;
     }
     if (room.members.length >= 4) {
@@ -1673,8 +1750,8 @@ function handleMessage(ws: WebSocket, raw: string): void {
       return;
     }
     const member = room.members.find((m) => m.token === token);
-    if (!member) {
-      sendMsg(ws, { type: 'party:error', message: 'Invalid rejoin session.' });
+    if (!member || member.leftRoom) {
+      sendMsg(ws, { type: 'party:error', message: 'Party session is no longer active.' });
       return;
     }
 
@@ -1718,6 +1795,15 @@ function handleMessage(ws: WebSocket, raw: string): void {
         playerNames,
         playerElos,
         snapshot: room.sim.getSnapshotFor(member.slot, true),
+      });
+    } else if (room.status === 'ENDED' && room.sim) {
+      sendMsg(ws, {
+        type: 'match:ended',
+        winnerSlot: room.sim.winnerSlot,
+        winnerTeam: room.sim.winnerTeam,
+        snapshot: room.sim.getSnapshotFor(member.slot, true),
+        eloDeltas: room.lastEloDeltas,
+        newElos: room.lastNewElos,
       });
     }
     broadcastPartyState(room);
@@ -1893,6 +1979,9 @@ function handleMessage(ws: WebSocket, raw: string): void {
     stopRoomLoop(room);
     room.sim = null;
     room.status = 'LOBBY';
+    room.outcomeRecorded = false;
+    room.lastEloDeltas = undefined;
+    room.lastNewElos = undefined;
     room.members = room.members.filter((m) => !m.leftRoom);
     if (room.members.length === 0) {
       cleanupRoom(room);
