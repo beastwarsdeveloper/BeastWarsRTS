@@ -1823,7 +1823,7 @@ export class GameSimulation {
       }
 
       case 'surrender': {
-        if (this.isSandbox || this.matchEnded) return;
+        if (this.isSandbox) return;
         p.alive = false;
         p.surrendered = true;
         this.pushAlert(slot, 'You surrendered!');
