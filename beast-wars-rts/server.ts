@@ -701,10 +701,19 @@ function startPartyMatch(room: PartyRoom): string | null {
 
   broadcastPartyState(room);
 
+  let tickCount = 0;
   room.tickInterval = setInterval(() => {
     if (!room.sim || room.status !== 'IN_GAME') return;
+
+    // 1. Stop the loop immediately if all human players disconnected
+    if (!room.members.some((m) => m.connected)) {
+      cleanupRoom(room);
+      return;
+    }
+
     room.sim.update(0.05);
     room.lastActivityAt = Date.now();
+    tickCount++;
 
     if (room.sim.matchEnded) {
       room.status = 'ENDED';
@@ -724,12 +733,15 @@ function startPartyMatch(room: PartyRoom): string | null {
       return;
     }
 
-    for (const m of room.members) {
-      if (m.connected && m.ws) {
-        sendMsg(m.ws, {
-          type: 'match:state',
-          snapshot: room.sim.getSnapshotFor(m.slot),
-        });
+    // 2. Broadcast network snapshots every 2nd tick (10/sec = 50% less bandwidth, identical physics)
+    if (tickCount % 2 === 0) {
+      for (const m of room.members) {
+        if (m.connected && m.ws) {
+          sendMsg(m.ws, {
+            type: 'match:state',
+            snapshot: room.sim.getSnapshotFor(m.slot),
+          });
+        }
       }
     }
   }, 50);
@@ -1032,10 +1044,19 @@ function startQuickMatchGame(room: QuickMatchRoom): void {
 
   broadcastQuickMatchState(room);
 
+let tickCount = 0;
   room.tickInterval = setInterval(() => {
     if (!room.sim || room.status !== 'IN_GAME') return;
+
+    // 1. Stop the loop immediately if all players disconnected
+    if (!room.members.some((m) => m.connected)) {
+      cleanupQuickMatch(room);
+      return;
+    }
+
     room.sim.update(0.05);
     room.lastActivityAt = Date.now();
+    tickCount++;
 
     if (room.sim.matchEnded) {
       room.status = 'ENDED';
@@ -1050,20 +1071,20 @@ function startQuickMatchGame(room: QuickMatchRoom): void {
           newElos,
         });
       }
-      if (room.tickInterval) {
-        clearInterval(room.tickInterval);
-        room.tickInterval = null;
-      }
+      stopQuickMatchTimers(room);
       broadcastQuickMatchState(room);
       return;
     }
 
-    for (const m of room.members) {
-      if (m.connected && m.ws) {
-        sendMsg(m.ws, {
-          type: 'match:state',
-          snapshot: room.sim.getSnapshotFor(m.slot),
-        });
+    // 2. Broadcast network snapshots every 2nd tick (10/sec = 50% less bandwidth)
+    if (tickCount % 2 === 0) {
+      for (const m of room.members) {
+        if (m.connected && m.ws) {
+          sendMsg(m.ws, {
+            type: 'match:state',
+            snapshot: room.sim.getSnapshotFor(m.slot),
+          });
+        }
       }
     }
   }, 50);
