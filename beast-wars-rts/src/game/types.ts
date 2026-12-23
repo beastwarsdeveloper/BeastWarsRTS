@@ -602,6 +602,7 @@ export interface HudSnapshot {
   selectedBuildingId: number | null;
   selectedBuildingIds: number[];
   selectedBuildingCount: number;
+  controlGroups?: Array<{ group: number; count: number; sampleDefId: string; owner: PlayerSlot }>;
   selectedUnitsSummary: Array<{
     id: number;
     owner: PlayerSlot;

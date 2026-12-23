@@ -72,7 +72,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             </div>
             <div>
               <h2 className="font-pixel text-lg sm:text-xl text-[#fbd85d]">Top 20 Leaderboard</h2>
-              <p className="text-xs text-[#bdb194]">Highest ranked commanders by Elo (online &amp; offline)</p>
+              <p className="text-xs text-[#bdb194]">Highest ranked commanders by Elo (online matches)</p>
             </div>
           </div>
 

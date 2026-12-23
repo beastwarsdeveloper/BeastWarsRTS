@@ -12,6 +12,7 @@ import {
   type PartyMemberInfo,
   type PartyState,
   type PlayerCommand,
+  type PresenceState,
   type PublicProfileStats,
   type QuickMatchMode,
   type QuickMatchPlayerInfo,
@@ -74,6 +75,7 @@ interface PartyRoom {
   sim: GameSimulation | null;
   tickInterval: ReturnType<typeof setInterval> | null;
   lastActivityAt: number;
+  outcomeRecorded: boolean;
 }
 
 const VALID_MAP_LIST: MapId[] = Array.from(VALID_MAPS);
@@ -124,6 +126,7 @@ interface QuickMatchRoom {
   sim: GameSimulation | null;
   tickInterval: ReturnType<typeof setInterval> | null;
   lastActivityAt: number;
+  outcomeRecorded: boolean;
 }
 
 type SocketMeta =
@@ -148,6 +151,81 @@ const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
 const profiles = new Map<string, StoredProfile>();
 let saveProfilesTimer: ReturnType<typeof setTimeout> | null = null;
 
+const UPSTASH_HASH_KEY = 'claw_colony:profiles:v1';
+const UPSTASH_TIMEOUT_MS = 5000;
+
+function resolveUpstashConfig(): { url: string; token: string } | null {
+  const rawUrl = typeof process.env.UPSTASH_REDIS_REST_URL === 'string'
+    ? process.env.UPSTASH_REDIS_REST_URL.trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '')
+    : '';
+  const rawToken = typeof process.env.UPSTASH_REDIS_REST_TOKEN === 'string'
+    ? process.env.UPSTASH_REDIS_REST_TOKEN.trim().replace(/^["']|["']$/g, '')
+    : '';
+  if (!rawUrl || !rawToken) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const isLocalHttp = parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
+      console.error('UPSTASH_REDIS_REST_URL must use https:// — falling back to local storage.');
+      return null;
+    }
+    return { url: rawUrl, token: rawToken };
+  } catch {
+    console.error('UPSTASH_REDIS_REST_URL is not a valid URL — falling back to local storage.');
+    return null;
+  }
+}
+
+const UPSTASH_CONFIG = resolveUpstashConfig();
+const UPSTASH_ENABLED = UPSTASH_CONFIG !== null;
+let upstashInitialLoadOk = !UPSTASH_ENABLED;
+const dirtyProfileIds = new Set<string>();
+const pendingNewProfileIds = new Set<string>();
+let upstashFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let upstashFlushInFlight: Promise<void> | null = null;
+let upstashRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function upstashCommand<T = unknown>(command: string[]): Promise<T> {
+  if (!UPSTASH_CONFIG) {
+    throw new Error('Upstash is not configured');
+  }
+  const resp = await fetch(UPSTASH_CONFIG.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${UPSTASH_CONFIG.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(command),
+    signal: AbortSignal.timeout(UPSTASH_TIMEOUT_MS),
+  });
+  if (!resp.ok) {
+    throw new Error(`Upstash REST HTTP ${resp.status}`);
+  }
+  const data = (await resp.json()) as { result?: T; error?: string };
+  if (data && typeof data.error === 'string' && data.error.length > 0) {
+    throw new Error(`Upstash REST error: ${data.error}`);
+  }
+  return data.result as T;
+}
+
+async function upstashPipeline(commands: string[][]): Promise<Array<{ result?: unknown; error?: string }>> {
+  if (!UPSTASH_CONFIG || commands.length === 0) return [];
+  const resp = await fetch(`${UPSTASH_CONFIG.url}/pipeline`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${UPSTASH_CONFIG.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(commands),
+    signal: AbortSignal.timeout(UPSTASH_TIMEOUT_MS),
+  });
+  if (!resp.ok) {
+    throw new Error(`Upstash pipeline HTTP ${resp.status}`);
+  }
+  const results = (await resp.json()) as Array<{ result?: unknown; error?: string }>;
+  return Array.isArray(results) ? results : [];
+}
+
 function emptyFactionRecord(): Record<RaceId, number> {
   return { insects: 0, reptiles: 0, mammals: 0 };
 }
@@ -159,6 +237,49 @@ function normalizeFactionRecord(raw: unknown): Record<RaceId, number> {
     reptiles: typeof rec.reptiles === 'number' && Number.isFinite(rec.reptiles) ? Math.max(0, Math.floor(rec.reptiles)) : 0,
     mammals: typeof rec.mammals === 'number' && Number.isFinite(rec.mammals) ? Math.max(0, Math.floor(rec.mammals)) : 0,
   };
+}
+
+function normalizeStoredProfile(id: string, raw: unknown): StoredProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const entry = raw as Partial<StoredProfile>;
+  if (typeof entry.secretHash !== 'string' || entry.secretHash.length === 0) return null;
+  return {
+    profileId: id,
+    secretHash: entry.secretHash,
+    name: sanitizeName(entry.name, 'Commander'),
+    elo: typeof entry.elo === 'number' && Number.isFinite(entry.elo) ? Math.max(0, Math.round(entry.elo)) : 0,
+    onlineWins: typeof entry.onlineWins === 'number' && Number.isFinite(entry.onlineWins) ? Math.max(0, Math.floor(entry.onlineWins)) : 0,
+    onlineLosses: typeof entry.onlineLosses === 'number' && Number.isFinite(entry.onlineLosses) ? Math.max(0, Math.floor(entry.onlineLosses)) : 0,
+    onlineFactionWins: normalizeFactionRecord(entry.onlineFactionWins),
+    onlineFactionGames: normalizeFactionRecord(entry.onlineFactionGames),
+    updatedAt: typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) ? entry.updatedAt : Date.now(),
+  };
+}
+
+function hydrateProfilesMap(rawEntries: Array<[string, unknown]>): string[] {
+  const normalized: StoredProfile[] = [];
+  for (const [id, raw] of rawEntries) {
+    if (!id || typeof id !== 'string') continue;
+    const prof = normalizeStoredProfile(id, raw);
+    if (prof) normalized.push(prof);
+  }
+  normalized.sort((a, b) => {
+    const eloDiff = b.elo - a.elo;
+    if (eloDiff !== 0) return eloDiff;
+    return a.updatedAt - b.updatedAt;
+  });
+
+  const seenNames = new Set<string>();
+  const dedupedIds: string[] = [];
+  for (const prof of normalized) {
+    if (seenNames.has(normalizeNameKey(prof.name))) {
+      prof.name = assignUniqueFallbackName(prof.name, prof.profileId);
+      dedupedIds.push(prof.profileId);
+    }
+    seenNames.add(normalizeNameKey(prof.name));
+    profiles.set(prof.profileId, prof);
+  }
+  return dedupedIds;
 }
 
 function hashSecret(secret: string): string {
@@ -173,48 +294,101 @@ function verifySecret(secret: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+function parseHashGetAllResult(result: unknown): Array<[string, unknown]> {
+  const pairs: Array<[string, unknown]> = [];
+  if (Array.isArray(result)) {
+    for (let i = 0; i + 1 < result.length; i += 2) {
+      const id = String(result[i]);
+      const val = result[i + 1];
+      if (typeof val === 'string') {
+        try {
+          pairs.push([id, JSON.parse(val)]);
+        } catch {
+          // Skip malformed record
+        }
+      }
+    }
+  } else if (result && typeof result === 'object') {
+    for (const [id, val] of Object.entries(result as Record<string, unknown>)) {
+      if (typeof val === 'string') {
+        try {
+          pairs.push([id, JSON.parse(val)]);
+        } catch {
+          // Skip malformed record
+        }
+      } else if (val && typeof val === 'object') {
+        pairs.push([id, val]);
+      }
+    }
+  }
+  return pairs;
+}
+
+async function loadProfilesFromUpstash(): Promise<boolean> {
+  if (!UPSTASH_ENABLED) return false;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const result = await upstashCommand<unknown>(['HGETALL', UPSTASH_HASH_KEY]);
+      const pairs = parseHashGetAllResult(result);
+      const dedupedIds = hydrateProfilesMap(pairs);
+      upstashInitialLoadOk = true;
+      console.log(`Loaded ${profiles.size} player profile(s) from Upstash Redis.`);
+      if (dedupedIds.length > 0) {
+        persistProfileIdsNow(dedupedIds);
+      }
+      return true;
+    } catch (err) {
+      console.error(`Failed to load profiles from Upstash (attempt ${attempt}/2):`, err instanceof Error ? err.message : err);
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    }
+  }
+  return false;
+}
+
 function loadProfilesFromDisk(): void {
   try {
     if (!fs.existsSync(PROFILES_FILE)) return;
     const raw = fs.readFileSync(PROFILES_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, StoredProfile>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') return;
-    const entries = Object.entries(parsed).sort(([, a], [, b]) => {
-      const eloDiff = (Number(b?.elo) || 0) - (Number(a?.elo) || 0);
-      if (eloDiff !== 0) return eloDiff;
-      return (Number(a?.updatedAt) || 0) - (Number(b?.updatedAt) || 0);
-    });
-    const seenNames = new Set<string>();
-    let deduped = false;
-    for (const [id, entry] of entries) {
-      if (!entry || typeof entry.secretHash !== 'string') continue;
-      let resolvedName = sanitizeName(entry.name, 'Commander');
-      if (seenNames.has(normalizeNameKey(resolvedName))) {
-        resolvedName = assignUniqueFallbackName(resolvedName, id);
-        deduped = true;
-      }
-      seenNames.add(normalizeNameKey(resolvedName));
-      profiles.set(id, {
-        profileId: id,
-        secretHash: entry.secretHash,
-        name: resolvedName,
-        elo: typeof entry.elo === 'number' && Number.isFinite(entry.elo) ? Math.max(0, Math.round(entry.elo)) : 0,
-        onlineWins: typeof entry.onlineWins === 'number' ? Math.max(0, Math.floor(entry.onlineWins)) : 0,
-        onlineLosses: typeof entry.onlineLosses === 'number' ? Math.max(0, Math.floor(entry.onlineLosses)) : 0,
-        onlineFactionWins: normalizeFactionRecord(entry.onlineFactionWins),
-        onlineFactionGames: normalizeFactionRecord(entry.onlineFactionGames),
-        updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
-      });
-    }
-    if (deduped) {
+    const dedupedIds = hydrateProfilesMap(Object.entries(parsed));
+    if (dedupedIds.length > 0) {
       scheduleSaveProfiles();
     }
   } catch (err) {
-    console.error('Failed to load profiles:', err);
+    console.error('Failed to load profiles from local disk:', err);
   }
 }
 
-function writeProfilesNow(): void {
+async function loadProfilesFromStorage(): Promise<void> {
+  if (UPSTASH_ENABLED) {
+    const ok = await loadProfilesFromUpstash();
+    if (!ok) {
+      // Schedule a background retry so a transient boot blip still recovers saved profiles
+      const retryLoad = () => {
+        if (upstashInitialLoadOk) return;
+        upstashRetryTimer = setTimeout(async () => {
+          upstashRetryTimer = null;
+          const loaded = await loadProfilesFromUpstash();
+          if (!loaded) {
+            retryLoad();
+          } else {
+            for (const pid of profiles.keys()) {
+              pushProfileState(pid);
+            }
+          }
+        }, 5000);
+      };
+      retryLoad();
+    }
+    return;
+  }
+  loadProfilesFromDisk();
+}
+
+function writeProfilesToDiskNow(): void {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const obj: Record<string, StoredProfile> = {};
@@ -225,15 +399,144 @@ function writeProfilesNow(): void {
     fs.writeFileSync(tmpFile, JSON.stringify(obj), 'utf8');
     fs.renameSync(tmpFile, PROFILES_FILE);
   } catch (err) {
-    console.error('Failed to persist profiles:', err);
+    console.error('Failed to persist profiles to local disk:', err);
   }
 }
 
-function scheduleSaveProfiles(): void {
+async function reconcileExistingProfileFromUpstash(profileId: string): Promise<void> {
+  try {
+    const raw = await upstashCommand<string | null>(['HGET', UPSTASH_HASH_KEY, profileId]);
+    if (!raw) return;
+    const parsed = normalizeStoredProfile(profileId, JSON.parse(raw));
+    if (!parsed) return;
+    const current = profiles.get(profileId);
+    if (current && current.secretHash !== parsed.secretHash) return;
+    if (isNameTakenByOther(parsed.name, profileId)) {
+      parsed.name = assignUniqueFallbackName(parsed.name, profileId);
+      dirtyProfileIds.add(profileId);
+    }
+    profiles.set(profileId, parsed);
+    pushProfileState(profileId);
+  } catch (err) {
+    console.error('Failed to reconcile profile from Upstash:', err instanceof Error ? err.message : err);
+  }
+}
+
+async function flushUpstashWrites(): Promise<void> {
+  if (!UPSTASH_ENABLED) return;
+  if (upstashFlushInFlight) {
+    await upstashFlushInFlight;
+    if (dirtyProfileIds.size === 0 && pendingNewProfileIds.size === 0) return;
+  }
+  const ids = new Set<string>([...dirtyProfileIds, ...pendingNewProfileIds]);
+  if (ids.size === 0) return;
+
+  const newIds = new Set<string>(pendingNewProfileIds);
+  const commands: string[][] = [];
+  const commandMeta: Array<{ id: string; isNew: boolean }> = [];
+
+  for (const id of ids) {
+    const prof = profiles.get(id);
+    if (!prof) {
+      dirtyProfileIds.delete(id);
+      pendingNewProfileIds.delete(id);
+      continue;
+    }
+    const isNew = newIds.has(id) && !dirtyProfileIds.has(id);
+    commands.push([isNew ? 'HSETNX' : 'HSET', UPSTASH_HASH_KEY, id, JSON.stringify(prof)]);
+    commandMeta.push({ id, isNew });
+  }
+  if (commands.length === 0) return;
+
+  // Clear queued flags before awaiting so concurrent mutations stay queued
+  for (const meta of commandMeta) {
+    dirtyProfileIds.delete(meta.id);
+    pendingNewProfileIds.delete(meta.id);
+  }
+
+  const run = (async () => {
+    try {
+      const results = await upstashPipeline(commands);
+      const conflictIds: string[] = [];
+      let hadItemError = false;
+      for (let i = 0; i < commandMeta.length; i++) {
+        const res = results[i];
+        if (!res || (typeof res.error === 'string' && res.error.length > 0)) {
+          const meta = commandMeta[i];
+          if (meta.isNew) pendingNewProfileIds.add(meta.id);
+          else dirtyProfileIds.add(meta.id);
+          hadItemError = true;
+          continue;
+        }
+        // HSETNX returned 0 => Redis already had an existing record for this profileId
+        if (commandMeta[i].isNew && Number(res.result) === 0) {
+          conflictIds.push(commandMeta[i].id);
+        }
+      }
+      if (hadItemError) {
+        scheduleUpstashFlush(1500);
+      }
+      for (const cid of conflictIds) {
+        await reconcileExistingProfileFromUpstash(cid);
+      }
+    } catch (err) {
+      console.error('Failed to persist profiles to Upstash:', err instanceof Error ? err.message : err);
+      for (const meta of commandMeta) {
+        if (meta.isNew) pendingNewProfileIds.add(meta.id);
+        else dirtyProfileIds.add(meta.id);
+      }
+      scheduleUpstashFlush(1500);
+    } finally {
+      upstashFlushInFlight = null;
+    }
+  })();
+
+  upstashFlushInFlight = run;
+  await run;
+}
+
+function scheduleUpstashFlush(delayMs = 250): void {
+  if (!UPSTASH_ENABLED || upstashFlushTimer) return;
+  upstashFlushTimer = setTimeout(() => {
+    upstashFlushTimer = null;
+    void flushUpstashWrites();
+  }, delayMs);
+}
+
+function persistProfileIdsNow(profileIds: string[], isNew = false): void {
+  if (profileIds.length === 0) return;
+  if (UPSTASH_ENABLED) {
+    for (const id of profileIds) {
+      if (isNew) {
+        if (!dirtyProfileIds.has(id)) pendingNewProfileIds.add(id);
+      } else {
+        dirtyProfileIds.add(id);
+        pendingNewProfileIds.delete(id);
+      }
+    }
+    if (upstashFlushTimer) {
+      clearTimeout(upstashFlushTimer);
+      upstashFlushTimer = null;
+    }
+    void flushUpstashWrites();
+    return;
+  }
+  writeProfilesToDiskNow();
+}
+
+function scheduleSaveProfiles(profileId?: string): void {
+  if (UPSTASH_ENABLED) {
+    if (profileId) {
+      dirtyProfileIds.add(profileId);
+      pendingNewProfileIds.delete(profileId);
+    }
+    scheduleUpstashFlush(250);
+    return;
+  }
   if (saveProfilesTimer) return;
   saveProfilesTimer = setTimeout(() => {
     saveProfilesTimer = null;
-    writeProfilesNow();
+    writeProfilesToDiskNow();
   }, 400);
 }
 
@@ -257,6 +560,65 @@ const matchQueues: Record<QuickMatchMode, QueueEntry[]> = {
 const socketMeta = new WeakMap<WebSocket, SocketMeta>();
 const socketProfiles = new WeakMap<WebSocket, string>();
 const profileSockets = new Map<string, Set<WebSocket>>();
+let activeWss: WebSocketServer | null = null;
+let presenceBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function pruneQueueClosedSockets(mode: QuickMatchMode): void {
+  const pool = matchQueues[mode];
+  for (let i = pool.length - 1; i >= 0; i--) {
+    if (pool[i].ws.readyState !== WebSocket.OPEN) {
+      socketMeta.delete(pool[i].ws);
+      pool.splice(i, 1);
+    }
+  }
+}
+
+function getPresenceState(): PresenceState {
+  pruneQueueClosedSockets('1v1');
+  pruneQueueClosedSockets('2v2');
+  const seenProfiles = new Set<string>();
+  let anonymousCount = 0;
+  if (activeWss) {
+    for (const client of activeWss.clients) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      const pid = socketProfiles.get(client);
+      if (pid) {
+        seenProfiles.add(pid);
+      } else {
+        anonymousCount += 1;
+      }
+    }
+  }
+  return {
+    playersOnline: seenProfiles.size + anonymousCount,
+    queues: {
+      '1v1': matchQueues['1v1'].length,
+      '2v2': matchQueues['2v2'].length,
+    },
+  };
+}
+
+function broadcastPresenceNow(): void {
+  if (!activeWss) return;
+  const payload: ServerWsMessage = {
+    type: 'presence:state',
+    presence: getPresenceState(),
+  };
+  const encoded = JSON.stringify(payload);
+  for (const client of activeWss.clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(encoded);
+    }
+  }
+}
+
+function scheduleBroadcastPresence(): void {
+  if (presenceBroadcastTimer) return;
+  presenceBroadcastTimer = setTimeout(() => {
+    presenceBroadcastTimer = null;
+    broadcastPresenceNow();
+  }, 100);
+}
 
 function bindSocketProfile(ws: WebSocket, profileId: string): void {
   const prev = socketProfiles.get(ws);
@@ -325,7 +687,7 @@ function authenticateProfile(
     updatedAt: Date.now(),
   };
   profiles.set(profileId, created);
-  writeProfilesNow();
+  persistProfileIdsNow([profileId], true);
   return created;
 }
 
@@ -489,11 +851,10 @@ function removeMemberFromRoom(room: PartyRoom, slot: PlayerSlot): void {
       room.sim.applyCommand(slot, { type: 'surrender' });
     }
     const remaining = room.members.filter((m) => !m.leftRoom);
+    if (room.sim.matchEnded) {
+      finalizePartyMatch(room);
+    }
     if (remaining.length === 0) {
-      if (room.sim.matchEnded) {
-        const allowElo = room.sim.aiControllers.length === 0;
-        applyMatchOutcomeAndElo(room.members, room.sim, allowElo);
-      }
       cleanupRoom(room);
       return;
     }
@@ -623,14 +984,57 @@ function applyMatchOutcomeAndElo(
     }
   }
 
-  writeProfilesNow();
-  for (const m of members) {
-    if (m.profileId) {
-      pushProfileState(m.profileId);
-    }
+  const updatedProfileIds = Array.from(
+    new Set(members.map((m) => m.profileId).filter((id): id is string => Boolean(id && profiles.has(id))))
+  );
+  persistProfileIdsNow(updatedProfileIds);
+  for (const pid of updatedProfileIds) {
+    pushProfileState(pid);
   }
 
   return { eloDeltas, newElos };
+}
+
+function finalizePartyMatch(room: PartyRoom): void {
+  if (!room.sim || !room.sim.matchEnded || room.outcomeRecorded) return;
+  room.outcomeRecorded = true;
+  room.status = 'ENDED';
+  // Party matches never award or deduct Elo (Quick Match only)
+  const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, false);
+  for (const m of room.members) {
+    if (m.leftRoom || !m.connected || !m.ws) continue;
+    sendMsg(m.ws, {
+      type: 'match:ended',
+      winnerSlot: room.sim.winnerSlot,
+      winnerTeam: room.sim.winnerTeam,
+      snapshot: room.sim.getSnapshotFor(m.slot),
+      eloDeltas,
+      newElos,
+    });
+  }
+  stopRoomLoop(room);
+  broadcastPartyState(room);
+}
+
+function finalizeQuickMatch(room: QuickMatchRoom): void {
+  if (!room.sim || !room.sim.matchEnded || room.outcomeRecorded) return;
+  room.outcomeRecorded = true;
+  room.status = 'ENDED';
+  // Only Quick Match adjusts Elo ratings
+  const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, true);
+  for (const m of room.members) {
+    if (m.leftRoom || !m.connected || !m.ws) continue;
+    sendMsg(m.ws, {
+      type: 'match:ended',
+      winnerSlot: room.sim.winnerSlot,
+      winnerTeam: room.sim.winnerTeam,
+      snapshot: room.sim.getSnapshotFor(m.slot),
+      eloDeltas,
+      newElos,
+    });
+  }
+  stopQuickMatchTimers(room);
+  broadcastQuickMatchState(room);
 }
 
 function startPartyMatch(room: PartyRoom): string | null {
@@ -685,6 +1089,7 @@ function startPartyMatch(room: PartyRoom): string | null {
 
   room.sim = sim;
   room.status = 'IN_GAME';
+  room.outcomeRecorded = false;
   room.lastActivityAt = Date.now();
 
   for (const m of room.members) {
@@ -716,20 +1121,7 @@ function startPartyMatch(room: PartyRoom): string | null {
     tickCount++;
 
     if (room.sim.matchEnded) {
-      room.status = 'ENDED';
-      const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, aiCount === 0);
-      for (const m of room.members) {
-        sendMsg(m.ws, {
-          type: 'match:ended',
-          winnerSlot: room.sim.winnerSlot,
-          winnerTeam: room.sim.winnerTeam,
-          snapshot: room.sim.getSnapshotFor(m.slot),
-          eloDeltas,
-          newElos,
-        });
-      }
-      stopRoomLoop(room);
-      broadcastPartyState(room);
+      finalizePartyMatch(room);
       return;
     }
 
@@ -787,14 +1179,8 @@ function broadcastQuickMatchState(room: QuickMatchRoom, includeTokens = false): 
 }
 
 function broadcastQueueState(mode: QuickMatchMode): void {
+  pruneQueueClosedSockets(mode);
   const pool = matchQueues[mode];
-  // Prune closed sockets from queue before reporting count
-  for (let i = pool.length - 1; i >= 0; i--) {
-    if (pool[i].ws.readyState !== WebSocket.OPEN) {
-      socketMeta.delete(pool[i].ws);
-      pool.splice(i, 1);
-    }
-  }
   const neededCount = mode === '1v1' ? 2 : 4;
   for (const entry of pool) {
     sendMsg(entry.ws, {
@@ -816,6 +1202,7 @@ function broadcastQueueState(mode: QuickMatchMode): void {
       mySlot: null,
     });
   }
+  scheduleBroadcastPresence();
 }
 
 function stopQuickMatchTimers(room: QuickMatchRoom): void {
@@ -882,10 +1269,10 @@ function removeQuickMatchMember(room: QuickMatchRoom, slot: PlayerSlot): void {
     if (room.status === 'IN_GAME' && !room.sim.matchEnded) {
       room.sim.applyCommand(slot, { type: 'surrender' });
     }
+    if (room.sim.matchEnded) {
+      finalizeQuickMatch(room);
+    }
     if (room.members.every((m) => m.leftRoom)) {
-      if (room.sim.matchEnded) {
-        applyMatchOutcomeAndElo(room.members, room.sim, true);
-      }
       cleanupQuickMatch(room);
       return;
     }
@@ -1027,6 +1414,7 @@ function startQuickMatchGame(room: QuickMatchRoom): void {
 
   room.sim = sim;
   room.status = 'IN_GAME';
+  room.outcomeRecorded = false;
   room.lastActivityAt = Date.now();
 
   for (const m of room.members) {
@@ -1059,20 +1447,7 @@ let tickCount = 0;
     tickCount++;
 
     if (room.sim.matchEnded) {
-      room.status = 'ENDED';
-      const { eloDeltas, newElos } = applyMatchOutcomeAndElo(room.members, room.sim, true);
-      for (const m of room.members) {
-        sendMsg(m.ws, {
-          type: 'match:ended',
-          winnerSlot: room.sim.winnerSlot,
-          winnerTeam: room.sim.winnerTeam,
-          snapshot: room.sim.getSnapshotFor(m.slot),
-          eloDeltas,
-          newElos,
-        });
-      }
-      stopQuickMatchTimers(room);
-      broadcastQuickMatchState(room);
+      finalizeQuickMatch(room);
       return;
     }
 
@@ -1247,6 +1622,7 @@ function tryPopMatchmakingQueue(mode: QuickMatchMode): void {
     sim: null,
     tickInterval: null,
     lastActivityAt: now,
+    outcomeRecorded: false,
   };
 
   room.matchFoundTimer = setTimeout(() => {
@@ -1286,6 +1662,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
     }
     bindSocketProfile(ws, prof.profileId);
     sendMsg(ws, { type: 'profile:state', profile: toPublicProfileStats(prof) });
+    scheduleBroadcastPresence();
     return;
   }
 
@@ -1311,7 +1688,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
 
     prof.name = updatedName;
     prof.updatedAt = Date.now();
-    writeProfilesNow();
+    persistProfileIdsNow([prof.profileId]);
 
     // Sync active party/queue entries
     for (const room of parties.values()) {
@@ -1411,7 +1788,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
     if (prof && name !== prof.name && requestedName.length > 0) {
       prof.name = name;
       prof.updatedAt = Date.now();
-      writeProfilesNow();
+      persistProfileIdsNow([prof.profileId]);
     }
     if (prof) {
       pushProfileState(prof.profileId);
@@ -1540,7 +1917,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
     if (prof && name !== prof.name && requestedName.length > 0) {
       prof.name = name;
       prof.updatedAt = Date.now();
-      scheduleSaveProfiles();
+      scheduleSaveProfiles(prof.profileId);
     }
     if (prof) pushProfileState(prof.profileId);
 
@@ -1576,6 +1953,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
       sim: null,
       tickInterval: null,
       lastActivityAt: Date.now(),
+      outcomeRecorded: false,
     };
 
     parties.set(code, room);
@@ -1646,7 +2024,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
     if (prof && name !== prof.name && requestedName.length > 0) {
       prof.name = name;
       prof.updatedAt = Date.now();
-      scheduleSaveProfiles();
+      scheduleSaveProfiles(prof.profileId);
     }
     if (prof) pushProfileState(prof.profileId);
 
@@ -1860,7 +2238,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
         const prof = profiles.get(member.profileId)!;
         prof.name = member.name;
         prof.updatedAt = Date.now();
-        scheduleSaveProfiles();
+        scheduleSaveProfiles(prof.profileId);
         pushProfileState(prof.profileId);
       }
     }
@@ -1914,6 +2292,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
     stopRoomLoop(room);
     room.sim = null;
     room.status = 'LOBBY';
+    room.outcomeRecorded = false;
     room.members = room.members.filter((m) => !m.leftRoom);
     if (room.members.length === 0) {
       cleanupRoom(room);
@@ -1995,7 +2374,7 @@ function isAllowedOrigin(origin: string | undefined, hostHeader: string): boolea
 }
 
 async function startServer() {
-  loadProfilesFromDisk();
+  await loadProfilesFromStorage();
   const app = express();
   app.use(express.json());
 
@@ -2021,15 +2400,26 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
+    const presence = getPresenceState();
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
+      storage: UPSTASH_ENABLED ? 'upstash' : 'local',
+      storageHealthy: UPSTASH_ENABLED ? upstashInitialLoadOk : true,
+      playersOnline: presence.playersOnline,
       parties: parties.size,
       quickMatches: quickMatches.size,
-      queues: { '1v1': matchQueues['1v1'].length, '2v2': matchQueues['2v2'].length },
+      queues: presence.queues,
     });
   });
 
+  app.get('/api/presence', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getPresenceState());
+  });
+
   app.get('/api/leaderboard', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const sorted = Array.from(profiles.values())
       .sort((a, b) => b.elo - a.elo || b.onlineWins - a.onlineWins || a.updatedAt - b.updatedAt)
       .slice(0, 20);
@@ -2045,6 +2435,7 @@ async function startServer() {
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
+  activeWss = wss;
 
   server.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
@@ -2108,12 +2499,16 @@ async function startServer() {
   }
 
   wss.on('connection', (ws) => {
+    sendMsg(ws, { type: 'presence:state', presence: getPresenceState() });
+    scheduleBroadcastPresence();
+
     ws.on('message', (data) => {
       handleMessage(ws, data.toString());
     });
 
     ws.on('close', () => {
       unbindSocketProfile(ws);
+      scheduleBroadcastPresence();
       const meta = socketMeta.get(ws);
       if (!meta) return;
 
@@ -2202,14 +2597,32 @@ async function startServer() {
     console.log(`Claw and Colony server listening on http://0.0.0.0:${PORT}`);
   });
 
+  let shuttingDown = false;
   const flushAndExit = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (upstashRetryTimer) {
+      clearTimeout(upstashRetryTimer);
+      upstashRetryTimer = null;
+    }
+    if (upstashFlushTimer) {
+      clearTimeout(upstashFlushTimer);
+      upstashFlushTimer = null;
+    }
     if (saveProfilesTimer) {
       clearTimeout(saveProfilesTimer);
       saveProfilesTimer = null;
-      writeProfilesNow();
+      writeProfilesToDiskNow();
     }
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 1000).unref();
+    const finalize = () => {
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 1000).unref();
+    };
+    if (UPSTASH_ENABLED) {
+      Promise.race([flushUpstashWrites(), new Promise((r) => setTimeout(r, 2500))]).finally(finalize);
+    } else {
+      finalize();
+    }
   };
   process.once('SIGTERM', flushAndExit);
   process.once('SIGINT', flushAndExit);

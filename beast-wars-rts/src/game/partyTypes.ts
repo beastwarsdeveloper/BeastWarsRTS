@@ -98,6 +98,14 @@ export interface LeaderboardEntry {
   losses: number;
 }
 
+export interface PresenceState {
+  playersOnline: number;
+  queues: {
+    '1v1': number;
+    '2v2': number;
+  };
+}
+
 export interface SimSoundEvent {
   kind:
     | 'attack'
@@ -277,6 +285,7 @@ export type ClientWsMessage =
 export type ServerWsMessage =
   | { type: 'profile:state'; profile: PublicProfileStats }
   | { type: 'profile:error'; message: string }
+  | { type: 'presence:state'; presence: PresenceState }
   | { type: 'party:joined'; code: string; slot: PlayerSlot; token: string; party: PartyState }
   | { type: 'party:state'; party: PartyState }
   | { type: 'party:error'; message: string }

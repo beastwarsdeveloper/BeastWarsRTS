@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronDown, Eye, Heart, Pause, Play, ScrollText, Settings, Shuffle, Swords, Trophy, User, Users } from 'lucide-react';
 import heroBannerImg from '../assets/images/beast_wars_cover_art_1797359713072.jpg';
 import { MAPS, PLAYER_COLORS, RACES } from '../game/factions';
-import { PartyState, QuickMatchMode, QuickMatchState } from '../game/partyTypes';
+import { PartyState, PresenceState, QuickMatchMode, QuickMatchState } from '../game/partyTypes';
 import { getEntityIconUrl } from '../game/pixelSprites';
 import { sound } from '../game/sound';
 import { Difficulty, MapId, PlayerSlot, RaceChoice, RaceId, RivalRaceChoice, TeamId } from '../game/types';
@@ -44,6 +44,7 @@ interface TitleScreenProps {
   quickMatchSlot: PlayerSlot | null;
   partyError: string | null;
   partyConnStatus: 'disconnected' | 'connecting' | 'connected';
+  presence?: PresenceState | null;
   initialJoinCode?: string;
   onChangePartyName: (name: string) => void;
   onJoinQuickMatch: (mode: QuickMatchMode) => void;
@@ -101,6 +102,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   quickMatchSlot,
   partyError,
   partyConnStatus,
+  presence,
   initialJoinCode,
   onChangePartyName,
   onJoinQuickMatch,
@@ -495,6 +497,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 quickMatchSlot={quickMatchSlot}
                 error={partyError}
                 connectionStatus={partyConnStatus}
+                presence={presence}
                 initialJoinCode={initialJoinCode}
                 onOpenProfile={onOpenProfile}
                 onChangePlayerName={onChangePartyName}

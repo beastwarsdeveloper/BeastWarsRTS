@@ -10,7 +10,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TitleMode, TitleScreen } from './components/TitleScreen';
 import { GameEngine } from './game/engine';
 import { PartyClient } from './game/partyClient';
-import { ChatChannel, ChatMessage, PartyState, QuickMatchMode, QuickMatchState } from './game/partyTypes';
+import { ChatChannel, ChatMessage, PartyState, PresenceState, QuickMatchMode, QuickMatchState } from './game/partyTypes';
 import {
   loadProfile,
   PlayerProfile,
@@ -111,6 +111,7 @@ export default function App() {
   const [quickMatchSlot, setQuickMatchSlot] = useState<PlayerSlot | null>(null);
   const [partyError, setPartyError] = useState<string | null>(null);
   const [partyConnStatus, setPartyConnStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [presence, setPresence] = useState<PresenceState | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -154,6 +155,9 @@ export default function App() {
       },
       onProfileError: (msg) => {
         setProfileNameError(msg);
+      },
+      onPresenceUpdate: (nextPresence) => {
+        setPresence(nextPresence);
       },
       onPartyUpdate: (nextParty, slot) => {
         setParty(nextParty);
@@ -537,6 +541,7 @@ export default function App() {
             quickMatchSlot={quickMatchSlot}
             partyError={partyError}
             partyConnStatus={partyConnStatus}
+            presence={presence}
             initialJoinCode={initialJoinCode}
             onChangePartyName={handleChangePartyName}
             onJoinQuickMatch={handleJoinQuickMatch}

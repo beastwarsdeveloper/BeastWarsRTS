@@ -5,6 +5,7 @@ import {
   OnlineStateSnapshot,
   PartyState,
   PlayerCommand,
+  PresenceState,
   PublicProfileStats,
   QuickMatchMode,
   QuickMatchState,
@@ -17,6 +18,7 @@ export interface PartyClientHandlers {
   onQuickMatchUpdate?: (quickMatch: QuickMatchState | null, mySlot: PlayerSlot | null) => void;
   onProfileState?: (profile: PublicProfileStats) => void;
   onProfileError?: (message: string) => void;
+  onPresenceUpdate?: (presence: PresenceState) => void;
   onError: (message: string) => void;
   onMatchStart: (payload: {
     mapId: MapId;
@@ -113,6 +115,8 @@ export class PartyClient {
         this.handlers.onProfileState?.(msg.profile);
       } else if (msg.type === 'profile:error') {
         this.handlers.onProfileError?.(msg.message);
+      } else if (msg.type === 'presence:state') {
+        this.handlers.onPresenceUpdate?.(msg.presence);
       } else if (msg.type === 'party:joined') {
         this.quickMatchSession = null;
         this.isQueued = false;
@@ -240,12 +244,23 @@ export class PartyClient {
     });
   }
 
+  private clearActiveSession() {
+    this.session = null;
+    this.quickMatchSession = null;
+    this.isQueued = false;
+    this.pendingQueue = [];
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   public cancelMatchmaking() {
     if (!this.isQueued || this.quickMatchSession) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.rawSend({ type: 'matchmaking:cancel' });
     }
-    this.disposeSession();
+    this.clearActiveSession();
     this.handlers.onQuickMatchUpdate?.(null, null);
   }
 
@@ -258,7 +273,7 @@ export class PartyClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.rawSend({ type: 'matchmaking:leave' });
     }
-    this.disposeSession();
+    this.clearActiveSession();
     this.handlers.onQuickMatchUpdate?.(null, null);
   }
 
@@ -295,7 +310,7 @@ export class PartyClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.rawSend({ type: 'party:leave' });
     }
-    this.disposeSession();
+    this.clearActiveSession();
     this.handlers.onPartyUpdate(null, null);
   }
 

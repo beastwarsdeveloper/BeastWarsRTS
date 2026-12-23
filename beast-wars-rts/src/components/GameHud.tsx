@@ -700,6 +700,33 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* BOTTOM FULL-WIDTH CONSOLE */}
       <div className="pointer-events-auto relative h-[168px] bg-[#211b11] border-t-2 border-[#b88e3d] flex items-stretch gap-2.5 px-2.5 py-2">
+        {hud.controlGroups && hud.controlGroups.length > 0 && !hud.isReplay && (
+          <div className="absolute bottom-full mb-1.5 left-2.5 flex items-center gap-1 pointer-events-auto">
+            {hud.controlGroups.map((cg) => (
+              <button
+                key={cg.group}
+                type="button"
+                onClick={() => engineRef.current?.uiSelectControlGroup(cg.group)}
+                onDoubleClick={() => engineRef.current?.uiSelectControlGroup(cg.group, true)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  engineRef.current?.uiClearControlGroup(cg.group);
+                }}
+                className="flex items-center gap-1 px-1.5 py-0.5 bg-[#1d1a10]/95 hover:bg-[#2c2516] border border-[#9c7a36] rounded text-[11px] font-bold text-[#fbd85d] shadow cursor-pointer"
+                title={`Group ${cg.group} (${cg.count} unit${cg.count === 1 ? '' : 's'}) · Press ${cg.group} or click to select · Double-click to center · Ctrl/Cmd+${cg.group} to reassign · Right-click to clear`}
+              >
+                <span className="font-data text-stone-100">{cg.group}</span>
+                <img
+                  src={getEntityIconUrl('unit', cg.sampleDefId, cg.owner)}
+                  alt=""
+                  className="w-4 h-3.5 object-contain"
+                />
+                <span className="font-data text-[10px] text-[#bdb194]">{cg.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         {hoverTip && (
           <div className="absolute bottom-full mb-1.5 right-3 bg-[#1d1a10]/95 border border-[#9c7a36] rounded px-3 py-1 text-xs text-stone-100 shadow-lg pointer-events-none max-w-[min(92vw,760px)] leading-snug">
             {hoverTip}

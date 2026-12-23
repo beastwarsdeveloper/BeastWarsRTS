@@ -117,7 +117,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           )}
         </div>
 
-        {hud.isOnline && (isVictory || isDefeat) && hud.eloDelta != null && (
+        {hud.isOnline && hud.isQuickMatch && (isVictory || isDefeat) && hud.eloDelta != null && (
           <div className="mt-3 rounded-lg bg-[#17120b] border border-[#6e5629] px-3.5 py-2 flex items-center justify-between text-xs font-data">
             <span className="text-[#cbbd9b] uppercase tracking-wider font-bold text-[11px]">
               Updated Online Rating

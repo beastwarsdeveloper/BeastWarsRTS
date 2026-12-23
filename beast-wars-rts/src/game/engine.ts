@@ -385,6 +385,7 @@ export class GameEngine {
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
+    this.lastGroupTap = { group: -1, time: 0 };
     this.commandMode = 'normal';
     this.pendingBuildDefId = null;
     this.buildMenuCategory = null;
@@ -449,6 +450,7 @@ export class GameEngine {
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
+    this.lastGroupTap = { group: -1, time: 0 };
     this.commandMode = 'normal';
     this.pendingBuildDefId = null;
     this.buildMenuCategory = null;
@@ -858,6 +860,7 @@ export class GameEngine {
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
+    this.lastGroupTap = { group: -1, time: 0 };
     this.commandMode = 'normal';
     this.pendingBuildDefId = null;
     this.buildMenuCategory = null;
@@ -910,6 +913,7 @@ export class GameEngine {
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
+    this.lastGroupTap = { group: -1, time: 0 };
     this.commandMode = 'normal';
     this.pendingBuildDefId = null;
     this.buildMenuCategory = null;
@@ -4341,6 +4345,94 @@ export class GameEngine {
     }
     sound.select(this.getMyPlayer().race);
     this.emitHud();
+  }
+
+  private getControlGroupUnits(group: number): Unit[] {
+    const rawIds = this.controlGroups[group];
+    if (!rawIds || rawIds.length === 0) return [];
+    const seen = new Set<number>();
+    const alive: Unit[] = [];
+    for (const id of rawIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const u = this.sim.units.find(
+        (cand) =>
+          cand.id === id &&
+          cand.hp > 0 &&
+          !cand.transportId &&
+          (this.sim.isSandbox || cand.owner === this.mySlot)
+      );
+      if (u) alive.push(u);
+    }
+    if (alive.length === 0) {
+      delete this.controlGroups[group];
+    } else if (alive.length !== rawIds.length) {
+      this.controlGroups[group] = alive.map((u) => u.id);
+    }
+    return alive;
+  }
+
+  public uiAssignControlGroup(group: number): boolean {
+    if (this.phase !== 'PLAYING' || this.isReplayMode) return false;
+    if (!Number.isInteger(group) || group < 0 || group > 9) return false;
+    const assignable = this.sim.isSandbox
+      ? this.sim.units.filter((u) => this.selectedUnitIds.includes(u.id) && u.hp > 0 && !u.transportId)
+      : this.getSelectedOwnedUnits().filter((u) => u.hp > 0 && !u.transportId);
+    if (assignable.length === 0) {
+      return false;
+    }
+    this.controlGroups[group] = assignable.map((u) => u.id);
+    this.showAlert(`Group ${group} set (${assignable.length} unit${assignable.length === 1 ? '' : 's'})`);
+    sound.select(this.getMyPlayer().race);
+    this.emitHud();
+    return true;
+  }
+
+  public uiSelectControlGroup(group: number, centerCamera = false): boolean {
+    if (this.phase !== 'PLAYING' || this.isReplayMode) return false;
+    if (!Number.isInteger(group) || group < 0 || group > 9) return false;
+    const grp = this.getControlGroupUnits(group);
+    if (grp.length === 0) return false;
+    this.selectedUnitIds = grp.map((u) => u.id);
+    this.selectedBuildingIds = [];
+    this.commandMode = 'normal';
+    this.buildMenuCategory = null;
+    const now = performance.now();
+    const shouldCenter =
+      centerCamera || (this.lastGroupTap.group === group && now - this.lastGroupTap.time < 350);
+    if (shouldCenter) {
+      const avgX = grp.reduce((acc, u) => acc + u.x, 0) / grp.length;
+      const avgY = grp.reduce((acc, u) => acc + u.y, 0) / grp.length;
+      this.centerCameraOn(avgX, avgY);
+    }
+    this.lastGroupTap = { group, time: now };
+    sound.select(this.getMyPlayer().race);
+    this.emitHud();
+    return true;
+  }
+
+  public uiClearControlGroup(group: number): void {
+    if (this.controlGroups[group]) {
+      delete this.controlGroups[group];
+      this.emitHud();
+    }
+  }
+
+  private buildControlGroupsSummary(): Array<{ group: number; count: number; sampleDefId: string; owner: PlayerSlot }> {
+    const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
+    const summary: Array<{ group: number; count: number; sampleDefId: string; owner: PlayerSlot }> = [];
+    for (const group of order) {
+      const units = this.getControlGroupUnits(group);
+      if (units.length > 0) {
+        summary.push({
+          group,
+          count: units.length,
+          sampleDefId: units[0].defId,
+          owner: units[0].owner,
+        });
+      }
+    }
+    return summary;
   }
 
   public uiSelectIdleWorker() {
@@ -13152,62 +13244,55 @@ export class GameEngine {
         return;
       }
 
-      if (e.code.startsWith('Digit')) {
-        const num = Number(e.code.replace('Digit', ''));
-        if (!e.ctrlKey && !e.metaKey && this.selectedBuildingIds.length > 0 && num === 0) {
-          const completed = this.getSelectedOwnedBuildings().filter((x) => x.isComplete);
-          for (const b of completed) {
-            const trainList = BUILDING_DEFS[b.defId].trains ?? [];
-            if (trainList.length >= 10) {
-              this.uiTrainUnit(trainList[9]);
-              return;
-            }
-          }
+      let digitNum: number | null = null;
+      if (e.code.startsWith('Digit') && e.code.length === 6) {
+        const parsed = Number(e.code.slice(5));
+        if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 9) digitNum = parsed;
+      } else if (e.code.startsWith('Numpad') && e.code.length === 7) {
+        const parsed = Number(e.code.slice(6));
+        if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 9) digitNum = parsed;
+      } else if (/^[0-9]$/.test(e.key)) {
+        digitNum = Number(e.key);
+      }
+
+      if (digitNum !== null && !e.altKey) {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.uiAssignControlGroup(digitNum);
+          return;
         }
-        if (num >= 1 && num <= 9) {
-          if (!e.ctrlKey && !e.metaKey && this.selectedBuildingIds.length > 0) {
-            const completed = this.getSelectedOwnedBuildings().filter((x) => x.isComplete);
+
+        if (this.selectedBuildingIds.length > 0) {
+          const completed = this.getSelectedOwnedBuildings().filter((x) => x.isComplete);
+          if (digitNum === 0) {
+            for (const b of completed) {
+              const trainList = BUILDING_DEFS[b.defId].trains ?? [];
+              if (trainList.length >= 10) {
+                this.uiTrainUnit(trainList[9]);
+                return;
+              }
+            }
+          } else if (digitNum >= 1 && digitNum <= 9) {
             for (const b of completed) {
               const def = BUILDING_DEFS[b.defId];
               const trainList = def.trains ?? [];
               const upgList = def.upgrades ?? [];
-              if (num <= trainList.length) {
-                this.uiTrainUnit(trainList[num - 1]);
+              if (digitNum <= trainList.length) {
+                this.uiTrainUnit(trainList[digitNum - 1]);
                 return;
               }
-              const uIdx = num - trainList.length - 1;
+              const uIdx = digitNum - trainList.length - 1;
               if (uIdx >= 0 && uIdx < upgList.length) {
                 this.uiResearchUpgrade(upgList[uIdx]);
                 return;
               }
             }
           }
-
-          if (e.ctrlKey || e.metaKey) {
-            e.preventDefault();
-            if (this.selectedUnitIds.length > 0) {
-              this.controlGroups[num] = [...this.selectedUnitIds];
-            }
-          } else {
-            const grp = (this.controlGroups[num] ?? []).filter((id) =>
-              this.sim.units.some((u) => u.id === id)
-            );
-            if (grp.length > 0) {
-              this.selectedUnitIds = grp;
-              this.selectedBuildingIds = [];
-              this.buildMenuCategory = null;
-              const now = performance.now();
-              if (this.lastGroupTap.group === num && now - this.lastGroupTap.time < 320) {
-                const first = this.sim.units.find((u) => u.id === grp[0]);
-                if (first) this.centerCameraOn(first.x, first.y);
-              }
-              this.lastGroupTap = { group: num, time: now };
-              sound.select(this.getMyPlayer().race);
-              this.emitHud();
-            }
-          }
-          return;
         }
+
+        this.uiSelectControlGroup(digitNum);
+        return;
       }
 
       const selectedUnits = this.getSelectedOwnedUnits();
@@ -13700,6 +13785,7 @@ export class GameEngine {
       isSandbox: !this.isOnline && this.sim.isSandbox,
       isTutorial: this.isTutorialActive(),
       tutorial: this.buildTutorialSnapshot(),
+      controlGroups: this.isReplayMode ? undefined : this.buildControlGroupsSummary(),
       hasReplay: this.replayFrames.length > 1,
       isReplay: this.isReplayMode,
       replayPlaying: this.replayPlaying,

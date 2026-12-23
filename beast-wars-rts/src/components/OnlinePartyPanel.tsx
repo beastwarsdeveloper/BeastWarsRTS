@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Clock, Copy, Crown, Eye, Link2, Loader2, LogOut, RefreshCw, Shuffle, Swords, Users, X } from 'lucide-react';
 import { MAPS, PLAYER_COLORS, RACES } from '../game/factions';
-import { PartyState, QuickMatchMode, QuickMatchState } from '../game/partyTypes';
+import { PartyState, PresenceState, QuickMatchMode, QuickMatchState } from '../game/partyTypes';
 import { getEntityIconUrl } from '../game/pixelSprites';
 import { Difficulty, MapId, PlayerSlot, RaceChoice, RaceId, TeamId } from '../game/types';
 import { getMapThumbnailUrl, MapPreviewModal } from './MapPreviewModal';
@@ -17,6 +17,7 @@ interface OnlinePartyPanelProps {
   quickMatchSlot: PlayerSlot | null;
   error: string | null;
   connectionStatus: 'disconnected' | 'connecting' | 'connected';
+  presence?: PresenceState | null;
   initialJoinCode?: string;
   onOpenProfile: () => void;
   onChangePlayerName: (name: string) => void;
@@ -64,6 +65,7 @@ export const OnlinePartyPanel: React.FC<OnlinePartyPanelProps> = ({
   quickMatchSlot,
   error,
   connectionStatus,
+  presence,
   initialJoinCode,
   onOpenProfile,
   onChangePlayerName,
@@ -85,9 +87,35 @@ export const OnlinePartyPanel: React.FC<OnlinePartyPanelProps> = ({
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [previewMapId, setPreviewMapId] = useState<MapId | null>(null);
+  const [fallbackPresence, setFallbackPresence] = useState<PresenceState | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const isDevPreviewHost =
     typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-');
+
+  const livePresence = presence ?? fallbackPresence;
+
+  useEffect(() => {
+    if (party || quickMatch || connectionStatus === 'connected') return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch('/api/presence', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as PresenceState;
+        if (!cancelled && data && typeof data.playersOnline === 'number' && data.queues) {
+          setFallbackPresence(data);
+        }
+      } catch {
+        // Ignore transient offline errors
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [party, quickMatch, connectionStatus]);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -487,8 +515,34 @@ export const OnlinePartyPanel: React.FC<OnlinePartyPanelProps> = ({
 
   // ==================== CREATE OR JOIN VIEW ====================
   if (!party || mySlot === null) {
+    const onlineCount = livePresence?.playersOnline ?? null;
+    const queue1v1Count = livePresence?.queues['1v1'] ?? 0;
+    const queue2v2Count = livePresence?.queues['2v2'] ?? 0;
+
     return (
       <div className="space-y-4">
+        {/* Live Players Online Indicator near top of Online Menu */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#16120b] border border-[#5d4a26]/80 px-3.5 py-2 text-xs">
+          <div className="flex items-center gap-2 font-data font-bold text-[#f3e6c4]">
+            <span
+              className={`inline-block w-2 h-2 rounded-full ${
+                onlineCount !== null && connectionStatus === 'connected'
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
+                  : onlineCount !== null
+                  ? 'bg-emerald-400/80'
+                  : 'bg-amber-400 animate-pulse'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {onlineCount === null
+                ? 'Checking players online...'
+                : `${onlineCount} ${onlineCount === 1 ? 'player' : 'players'} online`}
+            </span>
+          </div>
+          <span className="text-[11px] text-[#a99e82]">Live server status</span>
+        </div>
+
         {isDevPreviewHost && (
           <div className="rounded-lg bg-amber-950/60 border border-amber-500/60 px-3 py-2 text-xs text-amber-200 leading-snug">
             You&apos;re in the private AI Studio editor preview. To play with friends, open your{' '}
@@ -585,25 +639,47 @@ export const OnlinePartyPanel: React.FC<OnlinePartyPanelProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => onJoinQuickMatch('1v1')}
-              disabled={connectionStatus === 'connecting'}
-              className="bw-gold-btn rounded-lg px-4 py-3 disabled:opacity-60 font-bold text-sm cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
-            >
-              <Swords className="w-4 h-4" />
-              <span>Find 1v1 Match</span>
-            </button>
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => onJoinQuickMatch('1v1')}
+                disabled={connectionStatus === 'connecting'}
+                className="bw-gold-btn rounded-lg px-4 py-3 disabled:opacity-60 font-bold text-sm cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
+              >
+                <Swords className="w-4 h-4" />
+                <span>Find 1v1 Match</span>
+              </button>
+              <div
+                className={`text-center font-data text-[11px] font-semibold ${
+                  queue1v1Count > 0 ? 'text-emerald-300' : 'text-[#a99e82]'
+                }`}
+              >
+                {livePresence === null
+                  ? 'Checking 1v1 queue...'
+                  : `${queue1v1Count} waiting in 1v1 queue`}
+              </div>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => onJoinQuickMatch('2v2')}
-              disabled={connectionStatus === 'connecting'}
-              className="bw-gold-btn rounded-lg px-4 py-3 disabled:opacity-60 font-bold text-sm cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
-            >
-              <Users className="w-4 h-4" />
-              <span>Find 2v2 Match</span>
-            </button>
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => onJoinQuickMatch('2v2')}
+                disabled={connectionStatus === 'connecting'}
+                className="bw-gold-btn rounded-lg px-4 py-3 disabled:opacity-60 font-bold text-sm cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
+              >
+                <Users className="w-4 h-4" />
+                <span>Find 2v2 Match</span>
+              </button>
+              <div
+                className={`text-center font-data text-[11px] font-semibold ${
+                  queue2v2Count > 0 ? 'text-emerald-300' : 'text-[#a99e82]'
+                }`}
+              >
+                {livePresence === null
+                  ? 'Checking 2v2 queue...'
+                  : `${queue2v2Count} waiting in 2v2 queue`}
+              </div>
+            </div>
           </div>
         </div>
 
