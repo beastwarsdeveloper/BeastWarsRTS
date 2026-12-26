@@ -94,6 +94,7 @@ interface ReplayUnitSnap {
   siegeTimer?: number;
   roarBuffTimer: number;
   roarAnimTimer: number;
+  attackWindupTimer: number;
   disabledTimer: number;
   spikes: number;
   spikeRegenTimer: number;
@@ -159,6 +160,7 @@ export class GameEngine {
     maxLife: number;
   }> = [];
   private splatterCache = new Map<number, { canvas: HTMLCanvasElement; w: number; h: number; ox: number; oy: number }>();
+  private exploredEnemyBuildings = new Map<number, Building>();
   private silkOverlayCache = new Map<string, HTMLCanvasElement>();
   private goldenTintCache = new Map<string, HTMLCanvasElement>();
   private veteranCrownCanvas: HTMLCanvasElement | null = null;
@@ -382,6 +384,7 @@ export class GameEngine {
     this.knownWasps.clear();
     this.waspExplosions = [];
     this.splatterCache.clear();
+    this.exploredEnemyBuildings.clear();
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
@@ -447,6 +450,7 @@ export class GameEngine {
     this.knownWasps.clear();
     this.waspExplosions = [];
     this.splatterCache.clear();
+    this.exploredEnemyBuildings.clear();
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
@@ -857,6 +861,7 @@ export class GameEngine {
     this.knownWasps.clear();
     this.waspExplosions = [];
     this.splatterCache.clear();
+    this.exploredEnemyBuildings.clear();
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
@@ -910,6 +915,7 @@ export class GameEngine {
     this.knownWasps.clear();
     this.waspExplosions = [];
     this.splatterCache.clear();
+    this.exploredEnemyBuildings.clear();
     this.selectedUnitIds = [];
     this.selectedBuildingIds = [];
     this.controlGroups = {};
@@ -1050,6 +1056,7 @@ export class GameEngine {
         siegeTimer: u.siegeTimer ?? 0,
         roarBuffTimer: u.roarBuffTimer,
         roarAnimTimer: u.roarAnimTimer ?? 0,
+        attackWindupTimer: u.attackWindupTimer ?? 0,
         disabledTimer: u.disabledTimer ?? 0,
         spikes: u.spikes ?? 16,
         spikeRegenTimer: u.spikeRegenTimer ?? 0,
@@ -1197,6 +1204,7 @@ export class GameEngine {
       siegeTimer: snap.siegeTimer ?? 0,
       roarBuffTimer: snap.roarBuffTimer,
       roarAnimTimer: snap.roarAnimTimer,
+      attackWindupTimer: snap.attackWindupTimer,
       chargeReady: false,
       isCharging: snap.isCharging,
       cargoUnitIds: [...snap.cargoUnitIds],
@@ -1559,6 +1567,7 @@ export class GameEngine {
         siegeTimer: dto.siegeTimer ?? 0,
         roarBuffTimer: dto.roarBuffTimer,
         roarAnimTimer: dto.roarAnimTimer ?? 0,
+        attackWindupTimer: dto.attackWindupTimer ?? 0,
         disabledTimer: dto.disabledTimer ?? 0,
         spikes: dto.spikes ?? 16,
         spikeRegenTimer: dto.spikeRegenTimer ?? 0,
@@ -1970,12 +1979,24 @@ export class GameEngine {
     g.imageSmoothingQuality = 'high';
 
     const S = TILE_SIZE * scale; // 48px at 1.5x
+    const isDesert = this.mapId === 'canyon_pass';
+    const isSnow = this.mapId === 'crimson_quarry';
+    const isMidDarkGrass = this.mapId === 'split_isle';
+    const isDarkGrass = this.mapId === 'ruined_grove' || this.mapId === 'sunken_swamp';
 
-    // 1. Seamless continuous sunlit meadow base (zero tile grid seams!)
-    g.fillStyle = '#6eb861';
+    // 1. Seamless continuous sunlit base (desert sand, winter snow, mid-dark Four Falls grass, deep woodland grass, or meadow grass)
+    g.fillStyle = isDesert
+      ? '#dfbe84'
+      : isSnow
+      ? '#e2edf5'
+      : isMidDarkGrass
+      ? '#61a455'
+      : isDarkGrass
+      ? '#538e4a'
+      : '#6eb861';
     g.fillRect(0, 0, c.width, c.height);
 
-    // 2. Smooth multi-tile organic meadow turf swales across dirt/deep-grass (t === 1) cells
+    // 2. Smooth multi-tile organic turf / dune / snow drift swales across t === 1 cells
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         const idx = ty * tiles + tx;
@@ -1984,9 +2005,27 @@ export class GameEngine {
           const cy = (ty + 0.5) * S;
           const rad = S * 1.18;
           const grad = g.createRadialGradient(cx, cy, S * 0.12, cx, cy, rad);
-          grad.addColorStop(0, 'rgba(72, 138, 60, 0.34)');
-          grad.addColorStop(0.55, 'rgba(78, 146, 66, 0.16)');
-          grad.addColorStop(1, 'rgba(78, 146, 66, 0)');
+          if (isDesert) {
+            grad.addColorStop(0, 'rgba(186, 134, 72, 0.36)');
+            grad.addColorStop(0.55, 'rgba(198, 148, 84, 0.17)');
+            grad.addColorStop(1, 'rgba(198, 148, 84, 0)');
+          } else if (isSnow) {
+            grad.addColorStop(0, 'rgba(164, 196, 224, 0.36)');
+            grad.addColorStop(0.55, 'rgba(182, 210, 234, 0.18)');
+            grad.addColorStop(1, 'rgba(182, 210, 234, 0)');
+          } else if (isMidDarkGrass) {
+            grad.addColorStop(0, 'rgba(58, 118, 48, 0.36)');
+            grad.addColorStop(0.55, 'rgba(66, 128, 56, 0.18)');
+            grad.addColorStop(1, 'rgba(66, 128, 56, 0)');
+          } else if (isDarkGrass) {
+            grad.addColorStop(0, 'rgba(46, 94, 38, 0.40)');
+            grad.addColorStop(0.55, 'rgba(54, 106, 46, 0.20)');
+            grad.addColorStop(1, 'rgba(54, 106, 46, 0)');
+          } else {
+            grad.addColorStop(0, 'rgba(72, 138, 60, 0.34)');
+            grad.addColorStop(0.55, 'rgba(78, 146, 66, 0.16)');
+            grad.addColorStop(1, 'rgba(78, 146, 66, 0)');
+          }
           g.fillStyle = grad;
           g.beginPath();
           g.arc(cx, cy, rad, 0, Math.PI * 2);
@@ -1995,7 +2034,7 @@ export class GameEngine {
       }
     }
 
-    // Broad organic sunlit & dappled grass patches across continuous world coordinates
+    // Broad organic sunlit & dappled patches across continuous world coordinates
     const hash01 = (a: number, b: number, salt = 0) => {
       const h = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453;
       return h - Math.floor(h);
@@ -2005,12 +2044,26 @@ export class GameEngine {
       const wx = hash01(i, 1, 11) * c.width;
       const wy = hash01(i, 2, 23) * c.height;
       const rx = 38 + hash01(i, 3, 31) * 78;
-      const ry = rx * (0.58 + hash01(i, 4, 41) * 0.3);
-      const rot = hash01(i, 5, 53) * Math.PI;
+      const ry = rx * (isDesert ? 0.34 + hash01(i, 4, 41) * 0.22 : isSnow ? 0.48 + hash01(i, 4, 41) * 0.26 : 0.58 + hash01(i, 4, 41) * 0.3);
+      const rot = isDesert ? (hash01(i, 5, 53) - 0.5) * 0.45 : isSnow ? (hash01(i, 5, 53) - 0.5) * 0.7 : hash01(i, 5, 53) * Math.PI;
       const light = i % 2 === 0;
       const grad = g.createRadialGradient(wx, wy, 4, wx, wy, rx);
-      grad.addColorStop(0, light ? 'rgba(154, 230, 133, 0.16)' : 'rgba(66, 132, 56, 0.14)');
-      grad.addColorStop(1, light ? 'rgba(154, 230, 133, 0)' : 'rgba(66, 132, 56, 0)');
+      if (isDesert) {
+        grad.addColorStop(0, light ? 'rgba(247, 226, 182, 0.24)' : 'rgba(168, 116, 58, 0.15)');
+        grad.addColorStop(1, light ? 'rgba(247, 226, 182, 0)' : 'rgba(168, 116, 58, 0)');
+      } else if (isSnow) {
+        grad.addColorStop(0, light ? 'rgba(255, 255, 255, 0.42)' : 'rgba(176, 206, 232, 0.22)');
+        grad.addColorStop(1, light ? 'rgba(255, 255, 255, 0)' : 'rgba(176, 206, 232, 0)');
+      } else if (isMidDarkGrass) {
+        grad.addColorStop(0, light ? 'rgba(132, 204, 114, 0.15)' : 'rgba(52, 108, 44, 0.16)');
+        grad.addColorStop(1, light ? 'rgba(132, 204, 114, 0)' : 'rgba(52, 108, 44, 0)');
+      } else if (isDarkGrass) {
+        grad.addColorStop(0, light ? 'rgba(110, 174, 94, 0.15)' : 'rgba(40, 84, 34, 0.18)');
+        grad.addColorStop(1, light ? 'rgba(110, 174, 94, 0)' : 'rgba(40, 84, 34, 0)');
+      } else {
+        grad.addColorStop(0, light ? 'rgba(154, 230, 133, 0.16)' : 'rgba(66, 132, 56, 0.14)');
+        grad.addColorStop(1, light ? 'rgba(154, 230, 133, 0)' : 'rgba(66, 132, 56, 0)');
+      }
       g.save();
       g.translate(wx, wy);
       g.rotate(rot);
@@ -2020,6 +2073,35 @@ export class GameEngine {
       g.arc(0, 0, rx, 0, Math.PI * 2);
       g.fill();
       g.restore();
+    }
+
+    // Subtle wind-carved sand ripple bands across Canyon Pass
+    if (isDesert) {
+      const rippleCount = Math.round(520 * areaScale);
+      g.lineCap = 'round';
+      for (let i = 0; i < rippleCount; i++) {
+        const rx = 20 + hash01(i, 12, 71) * (c.width - 40);
+        const ry = 20 + hash01(i, 13, 73) * (c.height - 40);
+        const tx = Math.floor(rx / S);
+        const ty = Math.floor(ry / S);
+        if (tx < 0 || ty < 0 || tx >= tiles || ty >= tiles) continue;
+        const t = this.map.tiles[ty * tiles + tx];
+        if (t !== 0 && t !== 1) continue;
+        const len = 24 + hash01(i, 14, 79) * 34;
+        const arch = (hash01(i, 15, 83) - 0.5) * 9;
+        g.strokeStyle = 'rgba(162, 110, 56, 0.18)';
+        g.lineWidth = 2.0;
+        g.beginPath();
+        g.moveTo(rx - len * 0.5, ry + 1.2);
+        g.quadraticCurveTo(rx, ry + arch + 1.2, rx + len * 0.5, ry + 1.2);
+        g.stroke();
+        g.strokeStyle = 'rgba(252, 236, 198, 0.28)';
+        g.lineWidth = 1.4;
+        g.beginPath();
+        g.moveTo(rx - len * 0.5, ry - 0.5);
+        g.quadraticCurveTo(rx, ry + arch - 0.5, rx + len * 0.5, ry - 0.5);
+        g.stroke();
+      }
     }
 
     // 3. Smooth Organic Non-Squared Water & Bridges (rounded bends + concave shoreline fillets, zero boxy grid corners)
@@ -2119,8 +2201,8 @@ export class GameEngine {
       }
     };
 
-    // Pass A: Moist earthen shoreline bank rim
-    g.fillStyle = this.mapId === 'sunken_swamp' ? '#495b36' : '#5b6f41';
+    // Pass A: Moist earthen shoreline bank rim (crisp icy frost bank on Frost Isle)
+    g.fillStyle = isSnow ? '#bdd7e8' : this.mapId === 'sunken_swamp' ? '#495b36' : '#5b6f41';
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isWater(tx, ty)) continue;
@@ -2142,7 +2224,7 @@ export class GameEngine {
         if (hasN && hasS && hasW && hasE) continue;
         const ox = (tx + 0.5) * S + (h1 - 0.5) * 14;
         const oy = (ty + 0.5) * S + (h2 - 0.5) * 14;
-        g.fillStyle = this.mapId === 'sunken_swamp' ? '#2475a8' : '#2c93d9';
+        g.fillStyle = isSnow ? '#b0e6f5' : this.mapId === 'sunken_swamp' ? '#2475a8' : '#2c93d9';
         g.beginPath();
         g.ellipse(ox, oy, S * 0.44, S * 0.36, h1 * Math.PI, 0, Math.PI * 2);
         g.fill();
@@ -2150,7 +2232,7 @@ export class GameEngine {
     }
 
     // Pass B: Shallow luminous turquoise edge
-    g.fillStyle = this.mapId === 'sunken_swamp' ? '#217bb3' : '#2c93d9';
+    g.fillStyle = isSnow ? '#a4e1f3' : this.mapId === 'sunken_swamp' ? '#217bb3' : '#2c93d9';
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isWater(tx, ty)) continue;
@@ -2159,8 +2241,8 @@ export class GameEngine {
     }
     drawWaterConcaveFillets(15);
 
-    // Pass C: Unified continuous cobalt water sheet
-    g.fillStyle = this.mapId === 'sunken_swamp' ? '#175a8d' : '#1e63c4';
+    // Pass C: Unified continuous water sheet
+    g.fillStyle = isSnow ? '#7cd0ea' : this.mapId === 'sunken_swamp' ? '#175a8d' : '#1e63c4';
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isWater(tx, ty)) continue;
@@ -2178,15 +2260,15 @@ export class GameEngine {
         const hasW = isWater(tx - 1, ty);
         const hasE = isWater(tx + 1, ty);
         if (hasN && hasS && hasW && hasE) {
-          g.fillStyle = this.mapId === 'sunken_swamp' ? '#114772' : '#15499a';
+          g.fillStyle = isSnow ? '#64bfdc' : this.mapId === 'sunken_swamp' ? '#114772' : '#15499a';
           drawUnifiedWaterShape(tx, ty, 9, 12);
         }
         // Soft sunlit shoreline foam contour + world-space water ripple arcs
         const h1 = hash01(tx, ty, 331);
         const h2 = hash01(tx, ty, 337);
         if (!hasN && h1 > 0.25) {
-          g.strokeStyle = 'rgba(186, 230, 253, 0.36)';
-          g.lineWidth = 1.6;
+          g.strokeStyle = isSnow ? 'rgba(240, 251, 255, 0.72)' : 'rgba(186, 230, 253, 0.36)';
+          g.lineWidth = isSnow ? 2.0 : 1.6;
           g.beginPath();
           g.moveTo(tx * S + (hasW ? 4 : 15), ty * S + 7);
           g.quadraticCurveTo(tx * S + S * 0.5, ty * S + 5.5, (tx + 1) * S - (hasE ? 4 : 15), ty * S + 7);
@@ -2195,7 +2277,7 @@ export class GameEngine {
         if ((tx + ty * 2) % 3 === 0) {
           const rx = (tx + 0.26 + h1 * 0.48) * S;
           const ry = (ty + 0.28 + h2 * 0.44) * S;
-          g.strokeStyle = 'rgba(147, 197, 253, 0.28)';
+          g.strokeStyle = isSnow ? 'rgba(224, 247, 255, 0.58)' : 'rgba(147, 197, 253, 0.28)';
           g.lineWidth = 1.5;
           g.lineCap = 'round';
           g.beginPath();
@@ -2399,17 +2481,35 @@ export class GameEngine {
       }
     }
 
-    // 4. Non-grid grass blade tufts, 3-leaf clovers (or 4-leaf in Clover Bowl), meadow flowers & scattered pebbles on dry walkable turf
+    // 4. Non-grid grass blade tufts (or beige dry desert scrub), clovers/flowers & scattered pebbles on dry walkable turf
     const drawWorldTuft = (gx: number, gy: number, sc: number, isDarkTurf: boolean) => {
       g.lineCap = 'round';
-      const shCol = isDarkTurf ? '#2c5c26' : '#3c7a35';
-      const midCol = isDarkTurf ? '#428339' : '#55a14c';
-      const tipCol = isDarkTurf ? '#7ac76c' : '#9be18a';
+      const shCol = isDesert
+        ? isDarkTurf ? '#785e36' : '#8c7042'
+        : isMidDarkGrass
+        ? isDarkTurf ? '#255020' : '#336b2c'
+        : isDarkGrass
+        ? isDarkTurf ? '#1e421b' : '#2a5a25'
+        : isDarkTurf ? '#2c5c26' : '#3c7a35';
+      const midCol = isDesert
+        ? isDarkTurf ? '#a88c58' : '#bda16a'
+        : isMidDarkGrass
+        ? isDarkTurf ? '#387231' : '#4a8f41'
+        : isDarkGrass
+        ? isDarkTurf ? '#2f6129' : '#3e7b36'
+        : isDarkTurf ? '#428339' : '#55a14c';
+      const tipCol = isDesert
+        ? isDarkTurf ? '#cfb582' : '#e2cc9c'
+        : isMidDarkGrass
+        ? isDarkTurf ? '#6ab25c' : '#84ce74'
+        : isDarkGrass
+        ? isDarkTurf ? '#549649' : '#6cb35e'
+        : isDarkTurf ? '#7ac76c' : '#9be18a';
       const blades = [
-        { dx: -4.2, h: 7.5, lean: -3.5 },
-        { dx: -1.0, h: 9.8, lean: -1.1 },
-        { dx: 2.2, h: 9.0, lean: 2.5 },
-        { dx: 4.8, h: 6.8, lean: 4.4 },
+        { dx: -4.2, h: isDesert ? 6.5 : 7.5, lean: -3.5 },
+        { dx: -1.0, h: isDesert ? 8.2 : 9.8, lean: -1.1 },
+        { dx: 2.2, h: isDesert ? 7.6 : 9.0, lean: 2.5 },
+        { dx: 4.8, h: isDesert ? 5.8 : 6.8, lean: 4.4 },
       ];
       for (let i = 0; i < blades.length; i++) {
         const b = blades[i];
@@ -2431,7 +2531,7 @@ export class GameEngine {
       }
     };
 
-    const tuftCount = Math.round(2400 * areaScale);
+    const tuftCount = Math.round((isDesert ? 820 : isSnow ? 920 : 2400) * areaScale);
     for (let i = 0; i < tuftCount; i++) {
       const wx = 12 + hash01(i, 7, 101) * (c.width - 24);
       const wy = 14 + hash01(i, 8, 109) * (c.height - 24);
@@ -2441,9 +2541,47 @@ export class GameEngine {
       const t = this.map.tiles[ty * tiles + tx];
       if (t !== 0 && t !== 1) continue;
       const sc = 0.72 + hash01(i, 9, 127) * 0.48;
-      drawWorldTuft(wx, wy, sc, t === 1);
+      if (isSnow) {
+        // Subtle crisp snow mounds & sparkling ice crystals (no grass/pebbles)
+        if (i % 2 === 0) {
+          g.fillStyle = 'rgba(174, 204, 228, 0.28)';
+          g.beginPath();
+          g.ellipse(wx + 1, wy + 2, 11 * sc, 4.5 * sc, 0, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = 'rgba(255, 255, 255, 0.58)';
+          g.beginPath();
+          g.ellipse(wx - 0.5, wy, 9 * sc, 3.6 * sc, 0, 0, Math.PI * 2);
+          g.fill();
+        } else {
+          g.fillStyle = i % 3 === 0 ? 'rgba(255, 255, 255, 0.85)' : 'rgba(186, 230, 253, 0.65)';
+          g.beginPath();
+          g.arc(wx, wy, 1.5 + (i % 3) * 0.45, 0, Math.PI * 2);
+          g.fill();
+        }
+        continue;
+      }
+      if (!isDesert || i % 3 !== 0) {
+        drawWorldTuft(wx, wy, sc, t === 1);
+      }
 
-      if (i % 7 === 0) {
+      if (isDesert) {
+        if (i % 4 === 0) {
+          // Warm sandstone pebbles & grit scattered across the sand
+          const rad = 2.2 + (i % 4) * 0.95;
+          g.fillStyle = 'rgba(58, 34, 14, 0.28)';
+          g.beginPath();
+          g.ellipse(wx + 1.2, wy + 1.6, rad + 0.9, rad * 0.68, 0, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = i % 2 === 0 ? '#8c6642' : '#aa7e54';
+          g.beginPath();
+          g.ellipse(wx, wy, rad, rad * 0.7, (i % 5) * 0.4, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = '#d8b78c';
+          g.beginPath();
+          g.ellipse(wx - rad * 0.24, wy - rad * 0.2, rad * 0.48, rad * 0.34, 0, 0, Math.PI * 2);
+          g.fill();
+        }
+      } else if (i % 7 === 0) {
         const leaves = this.mapId === 'sunlit_bowl' && i % 14 === 0 ? 4 : 3;
         for (let k = 0; k < leaves; k++) {
           const a = (k / leaves) * Math.PI * 2 + i * 0.4;
@@ -2489,7 +2627,7 @@ export class GameEngine {
     // 4.5. Benign Decorative Map Props (logs, ruins, pillars, 4-leaf clovers, slates, reeds, mushrooms, wildflowers, puddles)
     if (this.map.props) {
       for (const prop of this.map.props) {
-        if (prop.kind === 'lily_pad' || prop.kind === 'swamp_tree') continue;
+        if (prop.kind === 'lily_pad' || prop.kind === 'swamp_tree' || prop.kind === 'evergreen_tree') continue;
         const px = prop.x * scale;
         const py = prop.y * scale;
         const sc = scale * prop.scale;
@@ -2508,11 +2646,13 @@ export class GameEngine {
           g.stroke();
         } else if (prop.kind === 'quarry_slate') {
           g.rotate(prop.rot);
-          g.fillStyle = 'rgba(14, 22, 14, 0.28)';
+          g.fillStyle = isDesert ? 'rgba(54, 30, 12, 0.3)' : 'rgba(14, 22, 14, 0.28)';
           g.beginPath();
           g.ellipse(1.5, 2.2, 10 * sc, 6.2 * sc, 0, 0, Math.PI * 2);
           g.fill();
-          g.fillStyle = prop.variant % 2 === 0 ? '#57534e' : '#64748b';
+          g.fillStyle = isDesert
+            ? prop.variant % 2 === 0 ? '#9c6e46' : '#ae7e52'
+            : prop.variant % 2 === 0 ? '#57534e' : '#64748b';
           g.beginPath();
           g.moveTo(-9 * sc, -2 * sc);
           g.lineTo(-2 * sc, -6 * sc);
@@ -2521,7 +2661,7 @@ export class GameEngine {
           g.lineTo(-5 * sc, 5 * sc);
           g.closePath();
           g.fill();
-          g.fillStyle = '#94a3b8';
+          g.fillStyle = isDesert ? '#d3aa7d' : '#94a3b8';
           g.beginPath();
           g.moveTo(-6 * sc, -2 * sc);
           g.lineTo(-1 * sc, -4.5 * sc);
@@ -2690,6 +2830,91 @@ export class GameEngine {
               g.fill();
             }
           }
+        } else if (prop.kind === 'cactus') {
+          const v = prop.variant % 2;
+          g.fillStyle = 'rgba(54, 30, 12, 0.30)';
+          g.beginPath();
+          g.ellipse(2.6 * sc, 2.4 * sc, (v === 0 ? 7.5 : 6.2) * sc, 3.6 * sc, 0, 0, Math.PI * 2);
+          g.fill();
+          if (v === 0) {
+            // Classic small saguaro cactus with one or two curved arms
+            g.strokeStyle = '#1b4328';
+            g.lineWidth = 5.4 * sc;
+            g.lineCap = 'round';
+            g.beginPath();
+            g.moveTo(0, 1.5 * sc);
+            g.lineTo(0, -11 * sc);
+            g.moveTo(0, -4.5 * sc);
+            g.quadraticCurveTo(-5.2 * sc, -4.5 * sc, -5.2 * sc, -8.5 * sc);
+            g.moveTo(0, -6.5 * sc);
+            g.quadraticCurveTo(4.8 * sc, -6.5 * sc, 4.8 * sc, -10.0 * sc);
+            g.stroke();
+
+            g.strokeStyle = '#3f8a4b';
+            g.lineWidth = 3.5 * sc;
+            g.beginPath();
+            g.moveTo(0, 1.0 * sc);
+            g.lineTo(0, -11 * sc);
+            g.moveTo(0, -4.5 * sc);
+            g.quadraticCurveTo(-5.2 * sc, -4.5 * sc, -5.2 * sc, -8.5 * sc);
+            g.moveTo(0, -6.5 * sc);
+            g.quadraticCurveTo(4.8 * sc, -6.5 * sc, 4.8 * sc, -10.0 * sc);
+            g.stroke();
+
+            g.strokeStyle = '#76b86f';
+            g.lineWidth = 1.2 * sc;
+            g.beginPath();
+            g.moveTo(-0.7 * sc, 0.2 * sc);
+            g.lineTo(-0.7 * sc, -10.4 * sc);
+            g.stroke();
+          } else {
+            // Compact ribbed desert barrel cactus
+            g.fillStyle = '#1b4328';
+            g.beginPath();
+            g.ellipse(0, -2.2 * sc, 5.8 * sc, 5.0 * sc, 0, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = '#3e8446';
+            g.beginPath();
+            g.ellipse(-0.4 * sc, -2.6 * sc, 4.7 * sc, 4.1 * sc, 0, 0, Math.PI * 2);
+            g.fill();
+            g.strokeStyle = '#6db366';
+            g.lineWidth = 1.1 * sc;
+            for (const ox of [-2.0, 0, 2.0]) {
+              g.beginPath();
+              g.moveTo(ox * sc, -6.2 * sc);
+              g.quadraticCurveTo(ox * 1.25 * sc, -2.4 * sc, ox * sc, 1.1 * sc);
+              g.stroke();
+            }
+            // Tiny cream blossom bud on top
+            g.fillStyle = '#fde68a';
+            g.beginPath();
+            g.arc(-0.4 * sc, -5.6 * sc, 1.4 * sc, 0, Math.PI * 2);
+            g.fill();
+          }
+        } else if (prop.kind === 'dry_grass') {
+          g.lineCap = 'round';
+          const blades: Array<[number, number, number]> = [
+            [-6.0, -4.5, 6.2],
+            [-3.2, -2.5, 8.8],
+            [-0.4, -0.8, 10.2],
+            [2.4, 2.2, 8.4],
+            [5.4, 5.2, 6.5],
+          ];
+          for (let b = 0; b < blades.length; b++) {
+            const [bx, lean, bh] = blades[b];
+            g.strokeStyle = '#7e6339';
+            g.lineWidth = 2.0 * sc;
+            g.beginPath();
+            g.moveTo(bx * sc + 0.6, 1.5 * sc);
+            g.quadraticCurveTo(bx * sc, -bh * 0.45 * sc, (bx + lean * 0.55) * sc, -bh * sc);
+            g.stroke();
+            g.strokeStyle = b % 2 === 0 ? '#c4a870' : '#e6d2a4';
+            g.lineWidth = 1.3 * sc;
+            g.beginPath();
+            g.moveTo(bx * sc, 1.2 * sc);
+            g.quadraticCurveTo(bx * sc, -bh * 0.5 * sc, (bx + lean * 0.55) * sc, -bh * sc);
+            g.stroke();
+          }
         } else if (prop.kind === 'wildflowers') {
           const palette = ['#fef08a', '#f9a8d4', '#e0f2fe', '#fdba74'];
           const pCol = palette[prop.variant % palette.length];
@@ -2726,7 +2951,8 @@ export class GameEngine {
       return this.map.tiles[ty * tiles + tx] === 2;
     };
 
-    const drawUnifiedRockShape = (
+    const appendUnifiedRockPath = (
+      target: CanvasRenderingContext2D | Path2D,
       tx: number,
       ty: number,
       insetW: number,
@@ -2750,22 +2976,35 @@ export class GameEngine {
       const rSE = !hasS && !hasE ? cornerRad : 0;
       const rSW = !hasS && !hasW ? cornerRad : 0;
 
+      target.moveTo(x0 + rNW, y0);
+      target.lineTo(x1 - rNE, y0);
+      if (rNE > 0) target.quadraticCurveTo(x1, y0, x1, y0 + rNE);
+      target.lineTo(x1, y1 - rSE);
+      if (rSE > 0) target.quadraticCurveTo(x1, y1, x1 - rSE, y1);
+      target.lineTo(x0 + rSW, y1);
+      if (rSW > 0) target.quadraticCurveTo(x0, y1, x0, y1 - rSW);
+      target.lineTo(x0, y0 + rNW);
+      if (rNW > 0) target.quadraticCurveTo(x0, y0, x0 + rNW, y0);
+      target.closePath();
+    };
+
+    const drawUnifiedRockShape = (
+      tx: number,
+      ty: number,
+      insetW: number,
+      insetN: number,
+      insetE: number,
+      insetS: number,
+      padOuter: number,
+      cornerRad: number
+    ) => {
       g.beginPath();
-      g.moveTo(x0 + rNW, y0);
-      g.lineTo(x1 - rNE, y0);
-      if (rNE > 0) g.quadraticCurveTo(x1, y0, x1, y0 + rNE);
-      g.lineTo(x1, y1 - rSE);
-      if (rSE > 0) g.quadraticCurveTo(x1, y1, x1 - rSE, y1);
-      g.lineTo(x0 + rSW, y1);
-      if (rSW > 0) g.quadraticCurveTo(x0, y1, x0, y1 - rSW);
-      g.lineTo(x0, y0 + rNW);
-      if (rNW > 0) g.quadraticCurveTo(x0, y0, x0 + rNW, y0);
-      g.closePath();
+      appendUnifiedRockPath(g, tx, ty, insetW, insetN, insetE, insetS, padOuter, cornerRad);
       g.fill();
     };
 
     // Pass A: Soft unified ground drop shadow beneath rock formations
-    g.fillStyle = 'rgba(12, 22, 12, 0.34)';
+    g.fillStyle = isDesert ? 'rgba(48, 28, 12, 0.36)' : 'rgba(12, 22, 12, 0.34)';
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isCliff(tx, ty)) continue;
@@ -2776,8 +3015,8 @@ export class GameEngine {
       }
     }
 
-    // Pass B: Outer dark granite massif base
-    g.fillStyle = '#333d32';
+    // Pass B: Outer dark rock massif base
+    g.fillStyle = isDesert ? '#5b3a24' : '#333d32';
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isCliff(tx, ty)) continue;
@@ -2786,7 +3025,7 @@ export class GameEngine {
     }
 
     // Pass C: Vertical southern cliff face along exposed southern walls
-    g.fillStyle = '#252d24';
+    g.fillStyle = isDesert ? '#4a2d1b' : '#252d24';
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isCliff(tx, ty) || isCliff(tx, ty + 1)) continue;
@@ -2795,7 +3034,13 @@ export class GameEngine {
         const sx0 = tx * S + (hasW ? 0 : 4);
         const sx1 = (tx + 1) * S - (hasE ? 0 : 4);
         g.fillRect(sx0, (ty + 1) * S - 10, sx1 - sx0, 10);
-        g.strokeStyle = '#1b221a';
+        if (isDesert) {
+          // Sedimentary sandstone stripe along the cliff face
+          g.fillStyle = '#6d4327';
+          g.fillRect(sx0, (ty + 1) * S - 7, sx1 - sx0, 2.2);
+          g.fillStyle = '#4a2d1b';
+        }
+        g.strokeStyle = isDesert ? '#341e11' : '#1b221a';
         g.lineWidth = 2;
         for (let st = sx0 + 7; st < sx1 - 4; st += 11) {
           g.beginPath();
@@ -2806,23 +3051,31 @@ export class GameEngine {
       }
     }
 
-    // Pass D: Elevated stone plateau body (#546151) & sunlit upper table (#697665)
-    g.fillStyle = '#546151';
+    // Pass D: Elevated stone plateau body & sunlit upper table (also build clip Path2D so Pass E never bleeds outside!)
+    const plateauBodyPath = new Path2D();
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isCliff(tx, ty)) continue;
-        drawUnifiedRockShape(tx, ty, 4, 3, 5, 9, 0, 11);
+        appendUnifiedRockPath(plateauBodyPath, tx, ty, 4, 3, 5, 9, 0, 11);
       }
     }
-    g.fillStyle = '#6b7866';
+    g.fillStyle = isDesert ? '#9e653c' : '#546151';
+    g.fill(plateauBodyPath);
+
+    const plateauTopPath = new Path2D();
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isCliff(tx, ty)) continue;
-        drawUnifiedRockShape(tx, ty, 7, 5, 9, 14, 0, 9);
+        appendUnifiedRockPath(plateauTopPath, tx, ty, 7, 5, 9, 14, 0, 9);
       }
     }
+    g.fillStyle = isDesert ? '#be8152' : '#6b7866';
+    g.fill(plateauTopPath);
 
     // Pass E: Multi-tile organic boulder crests, fracture cracks, sunlit top rims & perimeter moss
+    // Strictly clipped inside plateauBodyPath so no detail oval or highlight can ever poke outside the rock!
+    g.save();
+    g.clip(plateauBodyPath);
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         if (!isCliff(tx, ty)) continue;
@@ -2830,18 +3083,19 @@ export class GameEngine {
         const hasS = isCliff(tx, ty + 1);
         const hasW = isCliff(tx - 1, ty);
         const hasE = isCliff(tx + 1, ty);
+        const hasSE = isCliff(tx + 1, ty + 1);
         const h1 = hash01(tx, ty, 201);
         const h2 = hash01(tx, ty, 211);
         const cx = (tx + 0.5) * S + (h1 - 0.5) * 10;
         const cy = (ty + 0.45) * S + (h2 - 0.5) * 10;
 
-        // Large overlapping sculpted stone facets spanning neighboring rock cells
-        if (hasE && hasS && (tx + ty) % 2 === 0) {
-          g.fillStyle = '#7a8775';
+        // Large overlapping sculpted stone facets spanning neighboring interior rock cells only
+        if (hasE && hasS && hasSE && (tx + ty) % 2 === 0) {
+          g.fillStyle = isDesert ? '#cf9464' : '#7a8775';
           g.beginPath();
           g.ellipse(tx * S + S * 0.92, ty * S + S * 0.85, 22, 16, h1 * Math.PI, 0, Math.PI * 2);
           g.fill();
-          g.strokeStyle = '#313a30';
+          g.strokeStyle = isDesert ? '#663d22' : '#313a30';
           g.lineWidth = 2;
           g.beginPath();
           g.moveTo(tx * S + S * 0.65, ty * S + S * 0.68);
@@ -2851,33 +3105,33 @@ export class GameEngine {
 
         // Exposed ridge highlights & chiseled rock crevices
         if (!hasN) {
-          g.strokeStyle = '#9aa896';
+          g.strokeStyle = isDesert ? '#e5b98b' : '#9aa896';
           g.lineWidth = 2.4;
           g.beginPath();
           g.moveTo(tx * S + (hasW ? 2 : 9), ty * S + 5);
           g.lineTo((tx + 1) * S - (hasE ? 2 : 9), ty * S + 5);
           g.stroke();
 
-          // Creeping moss cap hanging over upper ledge
+          // Creeping moss cap on grass maps, warm wind-blown sand drift on desert Canyon Pass
           if (h1 > 0.35) {
-            g.fillStyle = '#49863f';
+            g.fillStyle = isDesert ? '#d7ae78' : '#49863f';
             g.beginPath();
-            g.ellipse(cx, ty * S + 8, 13 + h2 * 8, 5, 0, 0, Math.PI * 2);
+            g.ellipse(cx, ty * S + 8, 13 + h2 * 8, 4.8, 0, 0, Math.PI * 2);
             g.fill();
-            g.fillStyle = '#6db85c';
+            g.fillStyle = isDesert ? '#edd0a2' : '#6db85c';
             g.beginPath();
-            g.ellipse(cx - 2, ty * S + 6.5, 8 + h2 * 5, 3, 0, 0, Math.PI * 2);
+            g.ellipse(cx - 2, ty * S + 6.5, 8 + h2 * 5, 2.8, 0, 0, Math.PI * 2);
             g.fill();
           }
         }
-        if (!hasW && !hasS && h2 > 0.45) {
+        if (!isDesert && !hasW && !hasS && h2 > 0.45) {
           g.fillStyle = '#4a853f';
           g.beginPath();
           g.ellipse(tx * S + 8, cy, 4.5, 9, 0.2, 0, Math.PI * 2);
           g.fill();
         }
         if (h1 > 0.45) {
-          g.strokeStyle = '#394338';
+          g.strokeStyle = isDesert ? '#6d4124' : '#394338';
           g.lineWidth = 1.8;
           g.beginPath();
           g.moveTo(cx - 10, cy - 4);
@@ -2887,6 +3141,7 @@ export class GameEngine {
         }
       }
     }
+    g.restore();
 
     // 5.5. Mossy Ruins Giant Central Temple Terrace (tile 5) & Four Outward Stairways (tile 6)
     if (this.mapId === 'ruined_grove') {
@@ -3115,18 +3370,30 @@ export class GameEngine {
     const idx = ty * this.mapTiles + tx;
     const t = this.map.tiles[idx];
     const v = this.map.variants[idx];
+    const isSnow = this.mapId === 'crimson_quarry';
+    const isMidDarkGrass = this.mapId === 'split_isle';
+    const isDarkGrass = this.mapId === 'ruined_grove' || this.mapId === 'sunken_swamp';
     if (t === 3) {
-      g.fillStyle = this.mapId === 'sunken_swamp' ? '#175a8d' : '#1e63c4';
+      g.fillStyle = isSnow ? '#7cd0ea' : this.mapId === 'sunken_swamp' ? '#175a8d' : '#1e63c4';
       g.fillRect(tx * S, ty * S, S, S);
     } else if (t === 4) {
-      g.fillStyle = this.mapId === 'sunken_swamp' ? '#175a8d' : '#1e63c4';
+      g.fillStyle = isSnow ? '#7cd0ea' : this.mapId === 'sunken_swamp' ? '#175a8d' : '#1e63c4';
       g.fillRect(tx * S, ty * S, S, S);
       g.drawImage(getTerrainTile('bridge', v), tx * S, ty * S, S, S);
     } else if (t === 5 || t === 6) {
       g.fillStyle = '#828878';
       g.fillRect(tx * S, ty * S, S, S);
     } else {
-      g.fillStyle = '#6eb861';
+      g.fillStyle =
+        this.mapId === 'canyon_pass'
+          ? '#dfbe84'
+          : isSnow
+          ? '#e2edf5'
+          : isMidDarkGrass
+          ? '#61a455'
+          : isDarkGrass
+          ? '#538e4a'
+          : '#6eb861';
       g.fillRect(tx * S, ty * S, S, S);
     }
   }
@@ -3633,6 +3900,89 @@ export class GameEngine {
       }
     }
 
+    ctx.restore();
+  }
+
+  private renderEvergreenTreeStump(ctx: CanvasRenderingContext2D, tx: number, ty: number, sc: number) {
+    ctx.save();
+    ctx.translate(tx, ty);
+    // Crisp cool cast shadow on snow
+    ctx.fillStyle = 'rgba(26, 54, 78, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(9 * sc, 5 * sc, 24 * sc, 11 * sc, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    // Stump & bark roots anchored firmly on the impassable tile
+    ctx.fillStyle = '#472c18';
+    ctx.beginPath();
+    ctx.ellipse(0, 3 * sc, 8.8 * sc, 5.2 * sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#5c3a21';
+    ctx.beginPath();
+    ctx.roundRect(-5.6 * sc, -16 * sc, 11.2 * sc, 20 * sc, 3.2 * sc);
+    ctx.fill();
+    ctx.fillStyle = '#7c5132';
+    ctx.fillRect(-3.6 * sc, -15 * sc, 3.2 * sc, 17 * sc);
+    // Little ring of settled snow around the stump base
+    ctx.fillStyle = 'rgba(241, 248, 253, 0.85)';
+    ctx.beginPath();
+    ctx.ellipse(-4.5 * sc, 3.8 * sc, 5.0 * sc, 2.2 * sc, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(4.8 * sc, 4.2 * sc, 4.5 * sc, 2.0 * sc, 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private renderEvergreenTreeCanopy(ctx: CanvasRenderingContext2D, tx: number, ty: number, sc: number, variant: number) {
+    ctx.save();
+    ctx.translate(tx, ty);
+    const sway = Math.sin(this.sim.timeElapsed * 0.9 + tx * 0.02 + ty * 0.017) * 1.1;
+    const tiers = [
+      { y: -12, rx: 28, ry: 20, dark: '#0f2e24', mid: '#1b4a3a', snow: '#d9ecf8' },
+      { y: -27, rx: 23, ry: 17, dark: '#12382c', mid: '#215946', snow: '#e6f3fb' },
+      { y: -41, rx: 16.5, ry: 13.5, dark: '#164234', mid: '#286b54', snow: '#f4fafe' },
+      { y: -53, rx: 9.5, ry: 8.5, dark: '#1c4f3e', mid: '#317d63', snow: '#ffffff' },
+    ];
+    for (let i = 0; i < tiers.length; i++) {
+      const tr = tiers[i];
+      const ox = sway * (i * 0.35);
+      const y = tr.y * sc;
+      const rx = tr.rx * sc;
+      const ry = tr.ry * sc;
+      // Scalloped pine bough tier
+      ctx.fillStyle = tr.dark;
+      ctx.beginPath();
+      const spikes = 7 + (variant % 2);
+      for (let s = 0; s < spikes * 2; s++) {
+        const a = (s / (spikes * 2)) * Math.PI * 2 - Math.PI * 0.5;
+        const radMul = s % 2 === 0 ? 1.0 : 0.72;
+        const px = ox + Math.cos(a) * rx * radMul;
+        const py = y + Math.sin(a) * ry * radMul;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Lit upper evergreen needles
+      ctx.fillStyle = tr.mid;
+      ctx.beginPath();
+      for (let s = 0; s < spikes * 2; s++) {
+        const a = (s / (spikes * 2)) * Math.PI * 2 - Math.PI * 0.5;
+        const radMul = s % 2 === 0 ? 0.84 : 0.58;
+        const px = ox - 1.2 * sc + Math.cos(a) * rx * radMul;
+        const py = y - 2.2 * sc + Math.sin(a) * ry * radMul;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp frosted snow resting on the top bough tips
+      ctx.fillStyle = tr.snow;
+      ctx.beginPath();
+      ctx.ellipse(ox - 1.8 * sc, y - ry * 0.28, rx * 0.48, ry * 0.30, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(ox + 3.2 * sc, y - ry * 0.14, rx * 0.28, ry * 0.18, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -4330,7 +4680,11 @@ export class GameEngine {
       ? (this.getSelectedOwnedUnits()[0]?.owner ?? this.getSelectedOwnedBuildings()[0]?.owner ?? this.mySlot)
       : this.mySlot;
     const army = this.sim.units.filter(
-      (u) => u.owner === activeTeam && u.hp > 0 && !u.transportId && !UNIT_DEFS[u.defId]?.isWorker
+      (u) =>
+        u.owner === activeTeam &&
+        u.hp > 0 &&
+        !u.transportId &&
+        !UNIT_DEFS[u.defId]?.isWorker
     );
     if (army.length === 0) {
       this.showAlert('No combat beasts trained yet');
@@ -4902,6 +5256,7 @@ export class GameEngine {
         if ((u.disabledTimer ?? 0) > 0) u.disabledTimer = Math.max(0, (u.disabledTimer ?? 0) - dt);
         if ((u.sprayAnimTimer ?? 0) > 0) u.sprayAnimTimer = Math.max(0, (u.sprayAnimTimer ?? 0) - dt);
         if ((u.roarAnimTimer ?? 0) > 0) u.roarAnimTimer = Math.max(0, (u.roarAnimTimer ?? 0) - dt);
+        if ((u.attackWindupTimer ?? 0) > 0) u.attackWindupTimer = Math.max(0, (u.attackWindupTimer ?? 0) - dt);
         const tgt = this.onlineUnitTargets.get(u.id);
         if (tgt) {
           u.x += (tgt.x - u.x) * blend;
@@ -5322,6 +5677,8 @@ export class GameEngine {
         this.drawBloodSplatter(ctx, s, 'crimson');
       } else if (s.kind === 'dark_crimson_splatter') {
         this.drawBloodSplatter(ctx, s, 'dark_crimson');
+      } else if (s.kind === 'dung_splatter') {
+        this.drawBloodSplatter(ctx, s, 'dung');
       } else if (s.kind === 'egg_splatter') {
         this.drawEggSplatter(ctx, s);
       } else if (s.kind === 'dirt_debris' || s.kind === 'amber_debris' || s.kind === 'ice_debris') {
@@ -5442,8 +5799,9 @@ export class GameEngine {
 
     // 4. Berry Bushes (always show on map layout even in unexplored fog)
     for (const res of this.map.resources) {
-      if (res.amount <= 0) continue;
       if (res.tx < viewLeft - 2 || res.tx > viewRight + 2 || res.ty < viewTop - 2 || res.ty > viewBottom + 2) continue;
+
+      if (res.amount <= 0) continue;
       const berryTile = getTerrainTile('berry', res.variant);
       const baseScale = res.isUnlimited ? 1 : 0.72 + 0.28 * (res.amount / res.maxAmount);
       const scale = res.isSuperBerry ? baseScale * 1.28 : baseScale;
@@ -5522,10 +5880,10 @@ export class GameEngine {
     }
 
     // 5. Buildings & Silk Tent ground stakes/mats (Silk Tent canopies render over ground units in Pass 6)
+    this.syncExploredEnemyBuildings();
     const visibleBuildings: Building[] = [];
     const visibleSilkTents: Building[] = [];
-    for (const b of this.sim.buildings) {
-      if (!this.noFog && !this.sim.areAllies(this.mySlot, b.owner) && !this.isBuildingExplored(b)) continue;
+    for (const b of this.getRenderBuildings()) {
       visibleBuildings.push(b);
       if (b.defId === 'i_silk_tent') {
         visibleSilkTents.push(b);
@@ -6428,7 +6786,7 @@ export class GameEngine {
       }
     };
 
-    // 5.75. Giant Mossy Swamp Tree Roots (drawn underneath ground units so units walk naturally around the trunk)
+    // 5.75. Giant Mossy Swamp Tree Roots & Frost Isle Evergreen Tree Stumps (underneath units)
     const swampTree = this.map.props?.find((p) => p.kind === 'swamp_tree') ?? null;
     if (
       swampTree &&
@@ -6439,11 +6797,24 @@ export class GameEngine {
     ) {
       this.renderSwampTreeBase(ctx, swampTree.x, swampTree.y);
     }
+    const visibleEvergreens = (this.map.props ?? []).filter(
+      (p) =>
+        p.kind === 'evergreen_tree' &&
+        p.x >= (viewLeft - 3) * TILE_SIZE &&
+        p.x <= (viewRight + 3) * TILE_SIZE &&
+        p.y >= (viewTop - 3) * TILE_SIZE &&
+        p.y <= (viewBottom + 4) * TILE_SIZE
+    );
+    visibleEvergreens.sort((a, b) => a.y - b.y);
+    for (const tree of visibleEvergreens) {
+      this.renderEvergreenTreeStump(ctx, tree.x, tree.y, tree.scale);
+    }
 
     // 6. Units
     let drewSilkTentCanopies = false;
     let drewSwampTreeTrunk = !swampTree;
     let drewSwampTreeCanopy = !swampTree;
+    let drewEvergreenCanopies = visibleEvergreens.length === 0;
     const sortedUnits = [...this.sim.units].sort((a, b) => {
       const fa = UNIT_DEFS[a.defId].isFlyer || (a.flightTimer ?? 0) > 0 ? 5000 : (a.leapTimer ?? 0) > 0 ? 2500 : 0;
       const fb = UNIT_DEFS[b.defId].isFlyer || (b.flightTimer ?? 0) > 0 ? 5000 : (b.leapTimer ?? 0) > 0 ? 2500 : 0;
@@ -6456,6 +6827,12 @@ export class GameEngine {
         drewSwampTreeTrunk = true;
       }
       if (!drewSilkTentCanopies && isFlyerUnit) {
+        if (!drewEvergreenCanopies) {
+          for (const tree of visibleEvergreens) {
+            this.renderEvergreenTreeCanopy(ctx, tree.x, tree.y, tree.scale, tree.variant);
+          }
+          drewEvergreenCanopies = true;
+        }
         if (!drewSwampTreeCanopy && swampTree) {
           this.renderSwampTreeCanopy(ctx, swampTree.x, swampTree.y);
           drewSwampTreeCanopy = true;
@@ -6800,7 +7177,14 @@ export class GameEngine {
           unitPose = 'glide';
         } else if (u.defId === 'r_anaconda' && isLeaping) {
           unitPose = leapProgress < 0.16 ? 'leap_0' : leapProgress < 0.80 ? 'leap_1' : 'leap_2';
-        } else if ((u.defId === 'r_croc' || u.defId === 'r_komodo' || u.defId === 'r_anaconda' || u.defId === 'r_draco') && isAttacking) {
+        } else if (
+          (u.defId === 'r_croc' ||
+            u.defId === 'r_komodo' ||
+            u.defId === 'r_anaconda' ||
+            u.defId === 'r_draco' ||
+            (u.defId === 'r_tortoise' && (!u.siegeState || u.siegeState === 'none'))) &&
+          isAttacking
+        ) {
           const stage = atkProgress < 0.28 ? 0 : atkProgress < 0.72 ? 1 : 2;
           unitPose = `bite_${stage}`;
         } else if (u.defId === 'r_cobra' && isAttacking) {
@@ -6848,7 +7232,7 @@ export class GameEngine {
               : u.defId === 'r_anaconda'
               ? 2.24
               : u.defId === 'r_devil'
-              ? 1.88
+              ? 1.64
               : u.defId === 'r_croc'
               ? 1.82
               : u.defId === 'r_chameleon'
@@ -6923,7 +7307,7 @@ export class GameEngine {
         const walkSquashX = !isAirborne && !isLeaping && spd > 6 ? 1 + Math.cos(gaitPhase * 2) * 0.014 : 1;
         const walkSquashY = !isAirborne && !isLeaping && spd > 6 ? 1 - Math.cos(gaitPhase * 2) * 0.014 : 1;
 
-        const isStomper = u.defId === 'm_elephant' || u.defId === 'm_mammoth' || u.defId === 'r_tortoise';
+        const isStomper = u.defId === 'm_elephant' || u.defId === 'm_mammoth';
         const isCharger = u.defId === 'm_rhino';
         let lungeDist = 0;
         let stompLift = 0;
@@ -7117,6 +7501,14 @@ export class GameEngine {
               : 0.42 * (1 - (rProg - 0.74) / 0.26);
           ctx.rotate(-0.18 * rearEnv);
           ctx.scale(1 + 0.08 * rearEnv, 1 + 0.12 * rearEnv);
+        } else if (u.defId === 'r_devil' && (u.attackWindupTimer ?? 0) > 0) {
+          // Horned Lizard holds still while blood pressure builds up behind its eyes
+          const wDur = UNIT_DEFS[u.defId]?.windupTime ?? 0.65;
+          const wp = Math.max(0, Math.min(1, 1 - (u.attackWindupTimer ?? 0) / wDur));
+          if (wp > 0.65) {
+            const tremor = Math.sin(u.animTime * 42) * ((wp - 0.65) * 1.6);
+            ctx.translate(tremor, 0);
+          }
         } else if (isAttacking) {
           if (isStomper) {
             const rearTilt =
@@ -7319,7 +7711,7 @@ export class GameEngine {
                     : cu.defId === 'r_anaconda'
                     ? 2.24
                     : cu.defId === 'r_devil'
-                    ? 1.88
+                    ? 1.64
                     : cu.defId === 'r_croc'
                     ? 1.82
                     : cu.defId === 'r_chameleon'
@@ -7411,6 +7803,39 @@ export class GameEngine {
             ctx.beginPath();
             ctx.arc(wx, wy, 4.8, 0, Math.PI * 2);
             ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Horned Lizard build-up: eyes gradually turn deeper, brighter red until it shoots
+        if (u.defId === 'r_devil' && (u.attackWindupTimer ?? 0) > 0) {
+          const wDur = UNIT_DEFS[u.defId]?.windupTime ?? 0.65;
+          const wp = Math.max(0, Math.min(1, 1 - (u.attackWindupTimer ?? 0) / wDur));
+          const fwdX = Math.cos(visAngle);
+          const fwdY = Math.sin(visAngle);
+          const perpX = -fwdY;
+          const perpY = fwdX;
+          const upgEyes = (this.getEffectiveUpgrades(u.owner)['r_barbs'] ?? 0) > 0;
+          const red = Math.round(135 + wp * 120);
+          const green = Math.round(upgEyes ? 16 + wp * 52 : 12 + wp * 18);
+          const blue = Math.round(upgEyes ? 22 + wp * 78 : 16 + wp * 12);
+          ctx.save();
+          for (const side of [-1, 1]) {
+            const ex = drawX + fwdX * 8.4 + perpX * side * 3.4;
+            const ey = drawY + fwdY * 8.4 + perpY * side * 3.4 - 4.2;
+            const eyeR = 1.9 + wp * 1.1;
+            const g = ctx.createRadialGradient(ex, ey, 0.3, ex, ey, eyeR + 1.4);
+            g.addColorStop(0, `rgba(${Math.min(255, red + 25)}, ${Math.min(255, green + 30)}, ${Math.min(255, blue + 25)}, ${(0.35 + wp * 0.65).toFixed(2)})`);
+            g.addColorStop(0.55, `rgba(${red}, ${green}, ${blue}, ${(0.28 + wp * 0.68).toFixed(2)})`);
+            g.addColorStop(1, `rgba(110, 8, 8, 0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(ex, ey, eyeR + 1.4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${(0.4 + wp * 0.6).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(ex, ey, eyeR * 0.78, 0, Math.PI * 2);
+            ctx.fill();
           }
           ctx.restore();
         }
@@ -7856,6 +8281,12 @@ export class GameEngine {
       this.renderSwampTreeTrunk(ctx, swampTree.x, swampTree.y);
       drewSwampTreeTrunk = true;
     }
+    if (!drewEvergreenCanopies) {
+      for (const tree of visibleEvergreens) {
+        this.renderEvergreenTreeCanopy(ctx, tree.x, tree.y, tree.scale, tree.variant);
+      }
+      drewEvergreenCanopies = true;
+    }
     if (!drewSwampTreeCanopy && swampTree) {
       this.renderSwampTreeCanopy(ctx, swampTree.x, swampTree.y);
       drewSwampTreeCanopy = true;
@@ -7865,10 +8296,8 @@ export class GameEngine {
     }
 
     // 6.5. Gate Overhead Crossbars (drawn OVER units so beasts walk visibly underneath!)
-    for (const b of this.sim.buildings) {
+    for (const b of this.getRenderBuildings()) {
       if (b.defId !== 'm_gate') continue;
-      const fogVal = this.map.fog[b.ty * this.mapTiles + b.tx];
-      if (!this.noFog && b.owner !== this.mySlot && fogVal === 0) continue;
       const def = BUILDING_DEFS[b.defId];
       const ori = this.getGateOrientation(b.owner, b.tx, b.ty, b.orientation);
       const topSprite = getBuildingSprite(
@@ -8233,8 +8662,8 @@ export class GameEngine {
         const isSplatterPiece = p.attackerDefId === 'i_beetle_splatter';
         const totalDist = Math.max(1, Math.hypot(p.targetX - p.startX, p.targetY - p.startY));
         const arcLift = isSplatterPiece
-          ? Math.sin(p.progress * Math.PI) * Math.min(34, Math.max(14, totalDist * 0.28))
-          : Math.sin(p.progress * Math.PI) * Math.min(76, Math.max(24, totalDist * 0.32));
+          ? Math.sin(p.progress * Math.PI) * Math.min(34, Math.max(18, totalDist * 0.3))
+          : Math.sin(p.progress * Math.PI) * Math.min(78, Math.max(58, 52 + totalDist * 0.1));
         const dungY = py - arcLift;
         const sizeScale = isSplatterPiece ? 0.58 : 1.0;
         const scale = (1 + Math.sin(p.progress * Math.PI) * 0.35) * sizeScale;
@@ -8376,6 +8805,64 @@ export class GameEngine {
         ctx.beginPath();
         ctx.arc(-8, -1.5, 1.4, 0, Math.PI * 2);
         ctx.arc(-11, 1.2, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (p.style === 'blood') {
+        // Horned Lizard: organic arcing splatter of blood droplets that spreads & drops onto the ground
+        const prog = Math.max(0, Math.min(1, p.progress));
+        const arcLift = Math.sin(prog * Math.PI) * 14;
+        const bloodY = py - arcLift;
+        const spread = 0.75 + prog * 1.15;
+        const stretch = 1.35 - prog * 0.55;
+        const seed = p.id * 17.3;
+        const darkCol = '#450a0a';
+        const mainCol = '#881313';
+        const brightCol = '#b91c1c';
+
+        ctx.save();
+        // Faint ground shadow converging with the arcing blood so landing point is crystal clear
+        const shadowAlpha = 0.16 + prog * 0.18;
+        ctx.fillStyle = `rgba(38, 6, 8, ${shadowAlpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(p.x - Math.cos(ang) * 4, p.y + 2, 7.5 + prog * 2.5, 3.0 + prog * 1.2, ang, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.translate(p.x, bloodY);
+        ctx.rotate(ang);
+
+        // Scattered lagging blood spray & trailing globs (breaks apart more as it slows down)
+        const blobs: Array<[number, number, number, number, string]> = [
+          [-18 * stretch, Math.sin(seed + 1.1) * 4.5 * spread, 2.2, 1.5, darkCol],
+          [-13 * stretch, Math.sin(seed + 2.4) * 3.8 * spread, 2.6, 1.9, mainCol],
+          [-10 * stretch, -Math.cos(seed + 0.7) * 4.2 * spread, 1.7, 1.3, darkCol],
+          [-6 * stretch, Math.sin(seed + 3.9) * 2.6 * spread, 3.3, 2.3, mainCol],
+          [-3 * stretch, Math.cos(seed + 1.8) * 3.4 * spread, 2.0, 1.6, brightCol],
+          [-15 * stretch, Math.cos(seed + 4.3) * 5.2 * spread, 1.4, 1.1, mainCol],
+          [-22 * stretch, Math.sin(seed + 5.1) * 5.6 * spread, 1.3, 1.0, darkCol],
+        ];
+        for (const [bx, by, rx, ry, col] of blobs) {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.ellipse(bx, by, rx * (1 + (1 - prog) * 0.35), ry, (bx + by) * 0.08, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Irregular leading liquid blood glob (dark rim, crimson body, tiny wet sheen)
+        ctx.fillStyle = darkCol;
+        ctx.beginPath();
+        ctx.ellipse(1.2, 0, 4.4 * (1 + (1 - prog) * 0.2), 3.3, Math.sin(seed) * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = mainCol;
+        ctx.beginPath();
+        ctx.ellipse(1.6, -0.2, 3.5 * (1 + (1 - prog) * 0.15), 2.5, Math.sin(seed) * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = brightCol;
+        ctx.beginPath();
+        ctx.ellipse(0.6, 1.0, 2.2, 1.5, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(254, 202, 202, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(2.4, -1.0, 1.2, 0.7, -0.25, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       } else if (p.style === 'quill') {
@@ -8872,12 +9359,8 @@ export class GameEngine {
         14
       );
       const hoverB = !hoverUnit
-        ? this.sim.buildings.find((b) => {
-            if (
-              this.sim.areAllies(activeTeam, b.owner) ||
-              (!this.sim.isSandbox && this.map.fog[b.ty * this.mapTiles + b.tx] === 0)
-            )
-              return false;
+        ? this.getRenderBuildings().find((b) => {
+            if (this.sim.areAllies(activeTeam, b.owner)) return false;
             const bdef = BUILDING_DEFS[b.defId];
             return (
               this.mouseWorldX >= b.tx * TILE_SIZE - 8 &&
@@ -9810,7 +10293,7 @@ export class GameEngine {
   private drawBloodSplatter(
     ctx: CanvasRenderingContext2D,
     s: GroundScorch,
-    palette: 'yellow' | 'crimson' | 'dark_crimson' = 'yellow'
+    palette: 'yellow' | 'crimson' | 'dark_crimson' | 'dung' = 'yellow'
   ) {
     const age = Math.max(0, s.maxLife - s.life);
     const burst = Math.min(1, age / 0.24);
@@ -9827,6 +10310,8 @@ export class GameEngine {
         ? (baseSeed ^ 0x51a7f3) >>> 0
         : palette === 'dark_crimson'
         ? (baseSeed ^ 0x9e3779) >>> 0
+        : palette === 'dung'
+        ? (baseSeed ^ 0x3d7c1b) >>> 0
         : baseSeed;
 
     let cached = this.splatterCache.get(cacheKey);
@@ -9839,6 +10324,7 @@ export class GameEngine {
             activeSeeds.add(sc.seed);
             activeSeeds.add((sc.seed ^ 0x51a7f3) >>> 0);
             activeSeeds.add((sc.seed ^ 0x9e3779) >>> 0);
+            activeSeeds.add((sc.seed ^ 0x3d7c1b) >>> 0);
           }
         }
         for (const k of this.splatterCache.keys()) {
@@ -10127,7 +10613,7 @@ export class GameEngine {
     oy: number,
     radius: number,
     cacheKey: number,
-    palette: 'yellow' | 'crimson' | 'dark_crimson' = 'yellow'
+    palette: 'yellow' | 'crimson' | 'dark_crimson' | 'dung' = 'yellow'
   ): { canvas: HTMLCanvasElement; w: number; h: number; ox: number; oy: number } {
     const cell = 1.5;
     let state = (cacheKey >>> 0) || 1;
@@ -10542,6 +11028,24 @@ export class GameEngine {
             const isDeep = !isSheen && valGrid[iy * gw + ix] < 0.56 && ((ix + iy) & 1) === 0;
             colorGrid[iy * gw + ix] = isSheen ? '#b91c1c' : isDeep ? '#5c0a0a' : '#881313';
           }
+        } else if (palette === 'dung') {
+          if (surf === 2) {
+            colorGrid[iy * gw + ix] = isRim ? '#291504' : '#5c3c09';
+          } else if (isRim) {
+            colorGrid[iy * gw + ix] = '#3f2305';
+          } else {
+            const sheenDist = Math.hypot(lx - sheenX, ly - sheenY);
+            const isSheen = sheenDist < sheenR && valGrid[iy * gw + ix] >= 0.74;
+            const isSpeck = !isSheen && ((ix * 7 + iy * 13 + cacheKey) & 7) === 0;
+            const isDeep = !isSheen && !isSpeck && valGrid[iy * gw + ix] < 0.58 && ((ix + iy) & 1) === 0;
+            colorGrid[iy * gw + ix] = isSheen
+              ? '#ca8a04'
+              : isSpeck
+              ? '#a16207'
+              : isDeep
+              ? '#4c2c06'
+              : '#713f12';
+          }
         } else {
           if (surf === 2) {
             colorGrid[iy * gw + ix] = isRim ? '#92400e' : '#d99f0a';
@@ -10821,32 +11325,30 @@ export class GameEngine {
     }
 
     // --- MELEE UNIT ATTACK ANIMATIONS ---
-    if (u.defId === 'm_elephant' || u.defId === 'm_mammoth' || u.defId === 'r_tortoise') {
+    if (u.defId === 'm_elephant' || u.defId === 'm_mammoth') {
       // Heavy tusk/trunk sweep during rear-up -> crushing ground stomp shockwave on slam
-      if (u.defId === 'm_elephant' || u.defId === 'm_mammoth') {
-        const isMam = u.defId === 'm_mammoth';
-        const sweepFade = Math.sin(progress * Math.PI);
-        ctx.save();
-        ctx.translate(fx, fy - (isMam ? 6 : 3));
-        ctx.rotate(u.facing);
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = `rgba(254, 243, 199, ${(0.88 * sweepFade).toFixed(2)})`;
-        ctx.lineWidth = isMam ? 3.8 : 3.0;
-        ctx.beginPath();
-        ctx.arc(-4, 0, def.size * (isMam ? 1.15 : 0.98), -0.9 + progress * 0.7, 0.9 + progress * 0.7);
-        ctx.stroke();
-        ctx.strokeStyle = `rgba(251, 191, 36, ${(0.62 * sweepFade).toFixed(2)})`;
-        ctx.lineWidth = isMam ? 2.2 : 1.7;
-        ctx.beginPath();
-        ctx.arc(-2, 0, def.size * (isMam ? 0.88 : 0.75), -0.6 + progress * 0.8, 0.6 + progress * 0.8);
-        ctx.stroke();
-        ctx.restore();
-      }
+      const isMam = u.defId === 'm_mammoth';
+      const sweepFade = Math.sin(progress * Math.PI);
+      ctx.save();
+      ctx.translate(fx, fy - (isMam ? 6 : 3));
+      ctx.rotate(u.facing);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(254, 243, 199, ${(0.88 * sweepFade).toFixed(2)})`;
+      ctx.lineWidth = isMam ? 3.8 : 3.0;
+      ctx.beginPath();
+      ctx.arc(-4, 0, def.size * (isMam ? 1.15 : 0.98), -0.9 + progress * 0.7, 0.9 + progress * 0.7);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(251, 191, 36, ${(0.62 * sweepFade).toFixed(2)})`;
+      ctx.lineWidth = isMam ? 2.2 : 1.7;
+      ctx.beginPath();
+      ctx.arc(-2, 0, def.size * (isMam ? 0.88 : 0.75), -0.6 + progress * 0.8, 0.6 + progress * 0.8);
+      ctx.stroke();
+      ctx.restore();
       if (progress >= 0.36) {
         const stompP = (progress - 0.36) / 0.64;
         const maxR = def.splashRadius > 0 ? Math.min(60, def.splashRadius * 0.76) : def.size * 1.5;
         const curR = def.size * 0.55 + stompP * maxR;
-        ctx.strokeStyle = u.defId === 'r_tortoise' ? '#6ee7b7' : '#fbbf24';
+        ctx.strokeStyle = '#fbbf24';
         ctx.lineWidth = 2.8 - stompP * 1.5;
         ctx.beginPath();
         ctx.ellipse(ux + Math.cos(u.facing) * 8, uy + 5, curR, curR * 0.56, 0, 0, Math.PI * 2);
@@ -11035,17 +11537,21 @@ export class GameEngine {
     }
 
     if (u.defId === 'r_devil') {
-      // Thorny Devil spiky spine slam burst radiating outward
+      // Horned Lizard quick wet blood droplet burst from both eyes
       ctx.translate(fx, fy);
       ctx.rotate(u.facing);
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 2.2;
-      for (let i = -3; i <= 3; i++) {
-        const a = i * 0.42;
+      for (const side of [-1, 1]) {
+        const ey = side * 3.8;
+        const spread = 5 + swing * 12;
+        ctx.fillStyle = 'rgba(107, 15, 19, 0.85)';
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * 4, Math.sin(a) * 4);
-        ctx.lineTo(Math.cos(a) * (10 + swing * 9), Math.sin(a) * (10 + swing * 9));
-        ctx.stroke();
+        ctx.ellipse(6 + spread * 0.45, ey + side * swing * 2.2, 3.0, 2.0, side * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#b91c1c';
+        ctx.beginPath();
+        ctx.arc(7 + spread * 0.85, ey + side * swing * 3.6, 2.0 * (1 - swing * 0.25), 0, Math.PI * 2);
+        ctx.arc(6 + spread * 0.65, ey - side * (1.2 + swing * 1.4), 1.4, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
       return;
@@ -11364,7 +11870,7 @@ export class GameEngine {
     ctx.translate(fx, fy + biteAirLift);
     ctx.rotate(u.facing);
     const isBigBite =
-      u.defId === 'r_komodo' || u.defId === 'r_croc' || u.defId === 'r_anaconda';
+      u.defId === 'r_komodo' || u.defId === 'r_croc' || u.defId === 'r_anaconda' || u.defId === 'r_tortoise';
     const jawSpan = isBigBite ? 11 : 6;
     const jawLen = isBigBite ? 12 : 7;
     const openAmt = progress < 0.35 ? 0.4 + (progress / 0.35) * 0.6 : Math.max(0.08, 1 - (progress - 0.35) * 1.8);
@@ -11462,15 +11968,23 @@ export class GameEngine {
     mctx.fillStyle = '#070b06';
     mctx.fillRect(0, 0, mw, mh);
 
+    const isDesert = this.mapId === 'canyon_pass';
+    const isSnow = this.mapId === 'crimson_quarry';
+    const isMidDarkGrass = this.mapId === 'split_isle';
+    const isDarkGrass = this.mapId === 'ruined_grove' || this.mapId === 'sunken_swamp';
     for (let ty = 0; ty < tiles; ty++) {
       for (let tx = 0; tx < tiles; tx++) {
         const idx = ty * tiles + tx;
         const fog = this.noFog ? 2 : this.map.fog[idx];
         const tile = this.map.tiles[idx];
         if (tile === 2) {
-          mctx.fillStyle = fog === 2 ? '#4d5d4a' : fog === 1 ? '#2b3629' : '#1b221a';
+          mctx.fillStyle = isDesert
+            ? fog === 2 ? '#8c5531' : fog === 1 ? '#57341e' : '#382113'
+            : fog === 2 ? '#4d5d4a' : fog === 1 ? '#2b3629' : '#1b221a';
         } else if (tile === 3) {
-          mctx.fillStyle = fog === 2 ? '#2563eb' : fog === 1 ? '#1e3a8a' : '#142659';
+          mctx.fillStyle = isSnow
+            ? fog === 2 ? '#7ad0ea' : fog === 1 ? '#4a8599' : '#2d5360'
+            : fog === 2 ? '#2563eb' : fog === 1 ? '#1e3a8a' : '#142659';
         } else if (tile === 4) {
           mctx.fillStyle = fog === 2 ? '#92400e' : fog === 1 ? '#451a03' : '#2d1102';
         } else if (tile === 5) {
@@ -11478,7 +11992,15 @@ export class GameEngine {
         } else if (tile === 6) {
           mctx.fillStyle = fog === 2 ? '#b8bda9' : fog === 1 ? '#686c5e' : '#43463c';
         } else {
-          mctx.fillStyle = fog === 2 ? '#599b4f' : fog === 1 ? '#32592c' : '#1e371a';
+          mctx.fillStyle = isDesert
+            ? fog === 2 ? '#d4af72' : fog === 1 ? '#876d44' : '#524229'
+            : isSnow
+            ? fog === 2 ? '#dce9f2' : fog === 1 ? '#8fa0ad' : '#58646d'
+            : isMidDarkGrass
+            ? fog === 2 ? '#4f8b45' : fog === 1 ? '#2c5026' : '#1a3117'
+            : isDarkGrass
+            ? fog === 2 ? '#44793c' : fog === 1 ? '#264622' : '#162b14'
+            : fog === 2 ? '#599b4f' : fog === 1 ? '#32592c' : '#1e371a';
         }
         mctx.fillRect(tx * scaleX, ty * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
         if (this.mapId === 'thorn_maze' && tile === 2) {
@@ -11543,8 +12065,18 @@ export class GameEngine {
       mctx.fill();
     }
 
-    for (const b of this.sim.buildings) {
-      if (!this.noFog && !this.sim.areAllies(this.mySlot, b.owner) && this.map.fog[b.ty * tiles + b.tx] === 0) continue;
+    if (isSnow && this.map.props) {
+      for (const p of this.map.props) {
+        if (p.kind !== 'evergreen_tree') continue;
+        const ptx = p.x / TILE_SIZE;
+        const pty = p.y / TILE_SIZE;
+        const f = this.noFog ? 2 : this.map.fog[Math.floor(pty) * tiles + Math.floor(ptx)];
+        mctx.fillStyle = f === 2 ? '#1f5342' : f === 1 ? '#193b30' : '#0f241e';
+        mctx.fillRect(ptx * scaleX - 1, pty * scaleY - 1, Math.max(2, scaleX * 1.1), Math.max(2, scaleY * 1.1));
+      }
+    }
+
+    for (const b of this.getRenderBuildings()) {
       const def = BUILDING_DEFS[b.defId];
       mctx.fillStyle = PLAYER_COLORS[b.owner].hex;
       mctx.fillRect(
@@ -11853,12 +12385,8 @@ export class GameEngine {
           14
         );
         const targetB = !targetUnit
-          ? this.sim.buildings.find((b) => {
-              if (
-                this.sim.areAllies(activeTeam, b.owner) ||
-                (!this.sim.isSandbox && this.map.fog[b.ty * this.mapTiles + b.tx] === 0)
-              )
-                return false;
+          ? this.getRenderBuildings().find((b) => {
+              if (this.sim.areAllies(activeTeam, b.owner)) return false;
               const def = BUILDING_DEFS[b.defId];
               return (
                 wpos.x >= b.tx * TILE_SIZE - 8 &&
@@ -12114,9 +12642,8 @@ export class GameEngine {
               this.dispatchCommand({ type: 'attackTarget', unitIds: attackerIds, targetId: targetUnit.id, focused: true });
             }
           } else {
-            const targetB = this.sim.buildings.find((b) => {
+            const targetB = this.getRenderBuildings().find((b) => {
               if (b.hp <= 0 || !units.some((sel) => canTargetOwner(sel.owner, b.owner))) return false;
-              if (!this.sim.isSandbox && this.map.fog[b.ty * this.mapTiles + b.tx] === 0) return false;
               return this.buildingContainsPoint(b, wpos.x, wpos.y, 6);
             });
             if (targetB) {
@@ -12602,13 +13129,8 @@ export class GameEngine {
       }
     }
 
-    // Check double-tap on a controllable building, or single click on any visible/explored building
-    const clickedBuilding = this.sim.buildings.find((b) => {
-      if (!this.noFog && !this.sim.areAllies(this.mySlot, b.owner) && !this.isBuildingExplored(b)) {
-        return false;
-      }
-      return this.buildingContainsPoint(b, wx, wy);
-    });
+    // Check double-tap on a controllable building, or single click on any visible/last-seen explored building
+    const clickedBuilding = this.getRenderBuildings().find((b) => this.buildingContainsPoint(b, wx, wy));
     const clickedOwnedBuilding =
       clickedBuilding && (this.noFog || clickedBuilding.owner === this.mySlot);
     if (
@@ -12839,9 +13361,8 @@ export class GameEngine {
           return;
         }
 
-        const enemyB = this.sim.buildings.find((b) => {
+        const enemyB = this.getRenderBuildings().find((b) => {
           if (!sightPosts.some((sb) => !this.sim.areAllies(sb.owner, b.owner))) return false;
-          if (!this.sim.isSandbox && !this.isBuildingExplored(b)) return false;
           return this.buildingContainsPoint(b, wx, wy);
         });
         if (enemyB) {
@@ -13534,6 +14055,67 @@ export class GameEngine {
     return false;
   }
 
+  private isBuildingVisible(b: Building): boolean {
+    const def = BUILDING_DEFS[b.defId];
+    const w = def?.tileWidth ?? 1;
+    const h = def?.tileHeight ?? 1;
+    const tiles = this.mapTiles;
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const tx = b.tx + dx;
+        const ty = b.ty + dy;
+        if (tx >= 0 && ty >= 0 && tx < tiles && ty < tiles && this.map.fog[ty * tiles + tx] === 2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private syncExploredEnemyBuildings(): void {
+    if (this.noFog) return;
+    const liveIds = new Set<number>();
+    for (const b of this.sim.buildings) {
+      if (b.hp <= 0 || this.sim.areAllies(this.mySlot, b.owner)) continue;
+      liveIds.add(b.id);
+      if (this.isBuildingVisible(b)) {
+        this.exploredEnemyBuildings.set(b.id, {
+          ...b,
+          attackTimer: 0,
+          attackAnimTimer: 0,
+          garrisonUnitId: null,
+          focusTargetId: null,
+          workerCount: undefined,
+          queue: [],
+          upgradeQueue: [],
+        });
+      }
+    }
+    for (const [id, snap] of this.exploredEnemyBuildings.entries()) {
+      if (!liveIds.has(id) && this.isBuildingVisible(snap)) {
+        this.exploredEnemyBuildings.delete(id);
+      }
+    }
+  }
+
+  private getRenderBuildings(): Building[] {
+    if (this.noFog) return this.sim.buildings;
+    const result: Building[] = [];
+    const seenIds = new Set<number>();
+    for (const b of this.sim.buildings) {
+      if (this.sim.areAllies(this.mySlot, b.owner) || this.isBuildingVisible(b)) {
+        result.push(b);
+        seenIds.add(b.id);
+      }
+    }
+    for (const snap of this.exploredEnemyBuildings.values()) {
+      if (!seenIds.has(snap.id)) {
+        result.push(snap);
+      }
+    }
+    return result;
+  }
+
   private getPrimarySelectedBuilding(): Building | null {
     const sel = this.getSelectedOwnedBuildings();
     return sel.find((b) => b.isComplete) ?? sel[0] ?? null;
@@ -13542,13 +14124,7 @@ export class GameEngine {
   private getInspectedBuilding(): Building | null {
     const owned = this.getPrimarySelectedBuilding();
     if (owned) return owned;
-    return (
-      this.sim.buildings.find(
-        (b) =>
-          this.selectedBuildingIds.includes(b.id) &&
-          (this.noFog || this.sim.areAllies(this.mySlot, b.owner) || this.isBuildingExplored(b))
-      ) ?? null
-    );
+    return this.getRenderBuildings().find((b) => this.selectedBuildingIds.includes(b.id)) ?? null;
   }
 
   private emitHud() {

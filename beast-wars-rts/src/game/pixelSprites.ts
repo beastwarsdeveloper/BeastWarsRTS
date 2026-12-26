@@ -3177,8 +3177,23 @@ function buildReptileUnitSprite(
     });
 
     if (!isFullySieged) {
-      // Wrinkled olive-ochre neck + stern hooked amber-beaked tortoise head tucking into shell
-      const headBack = tuck * 11.5;
+      // Wrinkled olive-ochre neck + stern hooked amber-beaked tortoise head tucking into shell or lunging to bite
+      const isBite = parsedPose.kind === 'bite' && tuck === 0;
+      const biteFwd = isBite
+        ? parsedPose.stage === 0
+          ? -1.6
+          : parsedPose.stage === 1
+          ? 4.8
+          : 1.4
+        : 0;
+      const jawOpen = isBite
+        ? parsedPose.stage === 0
+          ? 3.0
+          : parsedPose.stage === 1
+          ? 0.4
+          : 1.0
+        : 0;
+      const headBack = tuck * 11.5 - biteFwd;
       const headDrop = tuck * 3.8;
       addSmoothRibbon(
         [
@@ -3193,9 +3208,16 @@ function buildReptileUnitSprite(
       push(depthOf(21 - headBack, 0, 10.8 - headDrop, 1.0), () => {
         projEll(21.2 - headBack, 0, 11.0 - headDrop, 5.2, 4.3, 4.1, skin, skinDark, skinHi);
         projEll(21.0 - headBack, 0, 13.6 - headDrop, 3.2, 3.0, 1.4, '#b8964d', skinDark, '#f0d78c');
-        projEll(25.4 - headBack, 0, 10.0 - headDrop, 2.4, 2.6, 2.4, '#dec68c', '#826a36', '#fef3c7');
-        const [bx, by] = proj(27.2 - headBack, 0, 8.9 - headDrop);
-        p.set(bx, by, '#fef3c7');
+        if (isBite && jawOpen > 0.6) {
+          // Dark open gullet + upper hooked beak & hinged lower jaw snapping open
+          projEll(25.2 - headBack, 0, 10.0 - headDrop, 2.2, 2.4, jawOpen * 0.85, '#3b0a0a', '#1c0404', '#7f1d1d');
+          projEll(25.4 - headBack, 0, 10.0 - headDrop + jawOpen * 0.72, 2.5, 2.5, 1.5, '#dec68c', '#826a36', '#fef3c7');
+          projEll(25.0 - headBack, 0, 9.6 - headDrop - jawOpen * 0.78, 2.2, 2.2, 1.3, '#c8af74', '#6f592b', '#f5e6bc');
+        } else {
+          projEll(25.4 - headBack, 0, 10.0 - headDrop, 2.4, 2.6, 2.4, '#dec68c', '#826a36', '#fef3c7');
+          const [bx, by] = proj(27.2 - headBack, 0, 8.9 - headDrop);
+          p.set(bx, by, '#fef3c7');
+        }
         for (const side of [-1, 1]) {
           const [ex, ey] = proj(22.0 - headBack, side * 3.2, 12.2 - headDrop);
           p.ellipse(ex, ey, 1.6, 1.5, '#facc15', '#854d0e');
@@ -3621,75 +3643,86 @@ function buildReptileUnitSprite(
     });
   }
 
-  // ================= 8. GIANT THORNY DEVIL (r_devil) =================
-  // Larger, beefier Australian Moloch horridus: short sturdy thorny legs, wide armored camel-ochre/terracotta body,
-  // prominent false-head spiny dorsal knob, sweeping horns & sleek spiked upturned tail!
+  // ================= 8. HORNED LIZARD (r_devil) =================
+  // Leaner, compact desert Phrynosoma horned lizard: mottled sand/rust/cream camouflage,
+  // lateral spiky fringe scales, short legs, crown of backward-curved brow horns, and bulging crimson eyes.
   else if (defId === 'r_devil') {
-    const sand = hasUnitUpg ? '#d97706' : '#f59e0b';
-    const saddle = hasUnitUpg ? '#7c2d12' : '#9a3412';
-    const dark = '#451a03';
-    const hi = '#fde68a';
-    const spikeBase = hasUnitUpg ? '#9a3412' : '#b45309';
-    const spikeTip = hasUnitUpg ? '#fca5a5' : '#fef9c3';
+    const sand = hasUnitUpg ? '#c28558' : '#d6a46e';
+    const blotch = hasUnitUpg ? '#7f1d1d' : '#854d0e';
+    const dark = '#3a2210';
+    const hi = '#f6dfc0';
+    const spikeBase = hasUnitUpg ? '#991b1b' : '#92400e';
+    const spikeTip = hasUnitUpg ? '#fecdd3' : '#fef3c7';
+    const eyeRing = hasUnitUpg ? '#9f1239' : '#7f1d1d';
+    const eyeGlow = hasUnitUpg ? '#fb7185' : '#b91c1c';
 
-    // 4 short sturdy desert legs tucked close to flanks
-    addSprawlLeg(6.2, -6.0, 3.4, 8.2, -8.4, 2.4, 9.2 + stepA * 0.7, -10.2, 0, 2.9, 2.2, 1.8, sand, dark, hi, 'claws', spikeTip);
-    addSprawlLeg(6.2, 6.0, 3.4, 8.2, 8.4, 2.4, 9.2 + stepB * 0.7, 10.2, 0, 2.9, 2.2, 1.8, sand, dark, hi, 'claws', spikeTip);
-    addSprawlLeg(-6.8, -6.0, 3.4, -8.8, -8.6, 2.4, -8.2 + stepB * 0.7, -10.4, 0, 3.1, 2.3, 1.8, sand, dark, hi, 'claws', spikeTip);
-    addSprawlLeg(-6.8, 6.0, 3.4, -8.8, 8.6, 2.4, -8.2 + stepA * 0.7, 10.4, 0, 3.1, 2.3, 1.8, sand, dark, hi, 'claws', spikeTip);
+    // 4 short desert legs splayed moderately close to the leaner body
+    addSprawlLeg(5.2, -5.4, 2.6, 6.8, -7.8, 1.6, 7.6 + stepA * 0.6, -9.2, 0, 2.1, 1.7, 1.3, sand, dark, hi, 'claws', spikeTip);
+    addSprawlLeg(5.2, 5.4, 2.6, 6.8, 7.8, 1.6, 7.6 + stepB * 0.6, 9.2, 0, 2.1, 1.7, 1.3, sand, dark, hi, 'claws', spikeTip);
+    addSprawlLeg(-5.6, -5.2, 2.6, -7.2, -7.5, 1.6, -6.8 + stepB * 0.6, -9.0, 0, 2.2, 1.7, 1.3, sand, dark, hi, 'claws', spikeTip);
+    addSprawlLeg(-5.6, 5.2, 2.6, -7.2, 7.5, 1.6, -6.8 + stepA * 0.6, 9.0, 0, 2.2, 1.7, 1.3, sand, dark, hi, 'claws', spikeTip);
 
-    for (const side of [-1, 1]) {
-      addThorn(8.2, side * 8.4, 3.6, 0, side * 2.0, 2.5, spikeBase, spikeTip, 0.3);
-      addThorn(-8.8, side * 8.6, 3.6, 0, side * 2.0, 2.5, spikeBase, spikeTip, 0.3);
-    }
-
-    // Smooth continuous upturned thorny desert tail tapering cleanly to tip
+    // Slender tapered wedge tail
     addSmoothRibbon(
       [
-        [-10.5, 0, 5.6, 3.8],
-        [-17.5, 0, 7.8, 2.4],
-        [-24.0, 0, 11.0, 0.85],
+        [-8.6, 0, 4.1, 3.0],
+        [-14.2, 0, 4.5, 1.7],
+        [-19.2, 0, 5.0, 0.7],
       ],
       sand,
       dark,
       hi,
-      { bandCol: saddle, bandPositions: [0.42, 0.72], bandWidth: 0.06 }
+      { bandCol: blotch, bandPositions: [0.45, 0.78], bandWidth: 0.08 }
     );
     for (const [tf, tu] of [
-      [-13.5, 7.6],
-      [-17.8, 9.5],
-      [-21.8, 11.6],
+      [-11.6, 4.4],
+      [-15.2, 4.8],
     ] as const) {
-      addThorn(tf, -1.3, tu, -1.0, -1.5, 3.2, spikeBase, spikeTip, 0.3);
-      addThorn(tf, 1.3, tu, -1.0, 1.5, 3.2, spikeBase, spikeTip, 0.3);
+      addThorn(tf, -1.4, tu, -0.9, -1.7, 2.0, spikeBase, spikeTip, 0.25);
+      addThorn(tf, 1.4, tu, -0.9, 1.7, 2.0, spikeBase, spikeTip, 0.25);
     }
 
-    // Larger, broader armored body + terracotta saddles + prominent false-head spiked neck boss
-    push(depthOf(0, 0, 6.8), () => {
-      projEll(-0.5, 0, 6.8, 12.6, 8.8, 6.2, sand, dark, hi);
-      projEll(-5.2, 0, 9.6, 4.4, 6.5, 3.4, saddle, dark, '#ea580c');
-      projEll(2.8, 0, 9.8, 4.4, 6.7, 3.4, saddle, dark, '#ea580c');
-      projEll(9.8, 0, 12.6, 3.8, 4.0, 3.8, sand, dark, hi);
-      projEll(6.0, 0, 11.8, 3.2, 4.6, 2.8, team.flag, team.trimDark, team.flagHi);
+    // Skinnier flattened Horned Lizard torso with mottled blotches & pale cream dorsal stripe
+    push(depthOf(0, 0, 4.9), () => {
+      projEll(-0.8, 0, 4.7, 10.6, 7.4, 3.8, sand, dark, hi);
+      projEll(-5.0, -3.0, 6.7, 3.2, 2.5, 1.8, blotch, dark, '#b45309');
+      projEll(-5.0, 3.0, 6.7, 3.2, 2.5, 1.8, blotch, dark, '#b45309');
+      projEll(1.6, -3.3, 6.9, 3.0, 2.3, 1.8, blotch, dark, '#b45309');
+      projEll(1.6, 3.3, 6.9, 3.0, 2.3, 1.8, blotch, dark, '#b45309');
+      // Subtle center cream ridge stripe
+      projEll(-1.0, 0, 7.9, 7.8, 1.0, 0.95, hi, sand, '#fff7ed');
+      // Team color crest saddle behind neck
+      projEll(5.8, 0, 7.7, 2.7, 3.6, 1.9, team.flag, team.trimDark, team.flagHi);
     });
-    for (const sf of [-8.8, -4.4, 0.2, 4.8, 9.5]) {
-      addThorn(sf, -5.4, 9.6, -0.7, -2.8, 4.0, spikeBase, spikeTip, 0.4);
-      addThorn(sf, 0, 12.6, -0.7, 0, 4.4, spikeBase, spikeTip, 0.4);
-      addThorn(sf, 5.4, 9.6, -0.7, 2.8, 4.0, spikeBase, spikeTip, 0.4);
+
+    // Lateral spiky fringe along both slimmed-down flanks
+    for (const [sf, ss] of [
+      [-7.0, 6.2],
+      [-3.6, 7.2],
+      [-0.2, 7.5],
+      [3.1, 7.1],
+      [6.2, 6.3],
+    ] as const) {
+      addThorn(sf, -ss, 4.3, -0.4, -2.5, 2.3, spikeBase, spikeTip, 0.2);
+      addThorn(sf, ss, 4.3, -0.4, 2.5, 2.3, spikeBase, spikeTip, 0.2);
     }
 
-    // Bolder horned Moloch skull with giant curved brow horns & crimson eye
-    push(depthOf(16, 0, 8.4), () => {
-      projEll(15.6, 0, 8.2, 5.2, 5.0, 4.2, sand, dark, hi);
-      projEll(19.8, 0, 7.2, 2.8, 3.2, 2.8, saddle, dark, sand);
+    // Compact blunt skull ringed by a crown of horns & dark-crimson eyes that brighten during buildup
+    push(depthOf(13.2, 0, 6.4), () => {
+      projEll(12.6, 0, 6.2, 4.3, 4.6, 3.2, sand, dark, hi);
+      projEll(16.0, 0, 5.3, 2.3, 2.8, 2.0, blotch, dark, sand);
       for (const side of [-1, 1]) {
-        const [ex, ey] = proj(16.4, side * 3.4, 9.2);
-        p.ellipse(ex, ey, 1.55, 1.4, '#ef4444', '#7f1d1d');
-        p.set(ex, ey, '#09090b');
+        const [ex, ey] = proj(13.8, side * 3.3, 7.3);
+        p.ellipse(ex, ey, 1.85, 1.6, eyeRing, '#2a0808');
+        p.ellipse(ex, ey - 0.1, 1.05, 0.95, eyeGlow, '#450a0a');
+        p.set(ex + (dir === 'E' ? 0.35 : 0), ey, '#180507');
       }
     });
+    // Crown of sweeping cranial horns across the back of the head
     for (const side of [-1, 1]) {
-      addThorn(14.8, side * 3.0, 11.6, -2.0, side * 2.0, 5.0, spikeBase, spikeTip, 0.6);
+      addThorn(10.8, side * 1.8, 8.6, -2.8, side * 1.2, 4.6, spikeBase, spikeTip, 0.65);
+      addThorn(10.2, side * 3.6, 7.7, -2.3, side * 2.2, 3.8, spikeBase, spikeTip, 0.5);
+      addThorn(11.6, side * 4.8, 6.4, -1.4, side * 2.4, 2.7, spikeBase, spikeTip, 0.35);
     }
   }
 
@@ -4218,6 +4251,7 @@ function parseMammalPose(pose: string): { kind: string; stage: number; isSwim: b
   if (base.startsWith('spray_')) return { kind: 'spray', stage: Number(base.split('_')[1] ?? '0'), isSwim };
   if (base.startsWith('quills_')) return { kind: 'quills', stage: Number(base.split('_')[1] ?? '14'), isSwim };
   if (base.startsWith('shoot_')) return { kind: 'shoot', stage: Number(base.split('_')[1] ?? '14'), isSwim };
+  if (base === 'drink') return { kind: 'drink', stage: 0, isSwim };
   return { kind: 'idle', stage: 0, isSwim };
 }
 

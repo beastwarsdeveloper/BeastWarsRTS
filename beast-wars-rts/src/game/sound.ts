@@ -1138,18 +1138,11 @@ class SoundEngine {
         });
         break;
       case 'r_devil':
-        // Spiky desert lizard hiss-rasp
-        this.playNoise(0.09, 2700, 0.055, 0, 'bandpass', 1.9);
-        this.playFormantCall({
-          fStart: 360,
-          fEnd: 210,
-          duration: 0.085,
-          gain: 0.05,
-          formant1: 640,
-          formant2: 1450,
-          vibratoHz: 32,
-          vibratoDepth: 16,
-        });
+        // Horned Lizard pressurized double eye-blood squirt!
+        this.playNoise(0.11, 1800, 0.085, 0, 'bandpass', 2.4, 'sfx', 4800);
+        this.playNoise(0.13, 1500, 0.078, 0.025, 'bandpass', 2.1, 'sfx', 3900);
+        this.playTone(460, 145, 0.12, 'triangle', 0.065, 0);
+        this.playTone(540, 190, 0.1, 'sine', 0.045, 0.02);
         break;
       case 'r_komodo':
         // Menacing heavy lizard hiss + venomous bite crunch
@@ -1570,16 +1563,16 @@ class SoundEngine {
         });
         break;
       case 'r_devil':
-        // Thorny lizard hiss-chirp rasp
+        // Horned Lizard puffing hiss-chirp
         this.playFormantCall({
-          fStart: 320,
-          fEnd: 460,
+          fStart: 300,
+          fEnd: 430,
           duration: 0.12,
           gain: 0.055,
-          formant1: 680,
-          formant2: 1550,
-          vibratoHz: 32,
-          vibratoDepth: 15,
+          formant1: 620,
+          formant2: 1480,
+          vibratoHz: 30,
+          vibratoDepth: 14,
           breathGain: 0.35,
         });
         break;

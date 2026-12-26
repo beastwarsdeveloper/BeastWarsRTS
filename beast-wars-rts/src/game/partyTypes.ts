@@ -224,6 +224,7 @@ export interface OnlineUnitDto {
   spikeRegenTimer?: number;
   sprayAnimTimer?: number;
   roarAnimTimer?: number;
+  attackWindupTimer?: number;
   siegeState?: 'none' | 'entering' | 'sieged' | 'exiting';
   siegeTimer?: number;
   burrowState?: 'none' | 'burrowing' | 'burrowed';

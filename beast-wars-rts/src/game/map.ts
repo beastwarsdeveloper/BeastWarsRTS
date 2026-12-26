@@ -320,17 +320,18 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     }
   }
 
-  // Perimeter border cliffs + natural sculpted rock coves & promontories
+  // Perimeter border cliffs (or bright icy waters on Frost Isle) + natural sculpted coves & promontories
+  const borderKind: TileKind = mapId === 'crimson_quarry' ? 3 : 2;
   for (let i = 0; i < tilesCount; i++) {
-    setTile(i, 0, 2);
-    setTile(i, tilesCount - 1, 2);
-    setTile(0, i, 2);
-    setTile(tilesCount - 1, i, 2);
+    setTile(i, 0, borderKind);
+    setTile(i, tilesCount - 1, borderKind);
+    setTile(0, i, borderKind);
+    setTile(tilesCount - 1, i, borderKind);
   }
-  blobRot4(2.5, 2.5, 2.5, 2.5, 2, 0.26);
-  blobRot4(5.5, 1.5, 1.8, 1.3, 2, 0.22);
-  blobRot4(1.5, 5.5, 1.3, 1.8, 2, 0.22);
-  blobRot4(Math.round(tilesCount * 0.28) + 0.5, 1.6, 2.2, 1.5, 2, 0.22);
+  blobRot4(2.5, 2.5, 2.5, 2.5, borderKind, 0.26);
+  blobRot4(5.5, 1.5, 1.8, 1.3, borderKind, 0.22);
+  blobRot4(1.5, 5.5, 1.3, 1.8, borderKind, 0.22);
+  blobRot4(Math.round(tilesCount * 0.28) + 0.5, 1.6, 2.2, 1.5, borderKind, 0.22);
 
   if (mapId === 'green_meadow') {
     blobRot4(35, 19, 1.9, 2.0, 2, 0.24);
@@ -640,14 +641,28 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     blobRot4(41.5, 27, 2.4, 2.4, 3, 0.16);
     ridgeRot4(38.5, 27, 44.5, 27, 1.15, 4, 0.02);
   } else if (mapId === 'crimson_quarry') {
-    // 96x96 Basalt Ring: sweeping outer perimeter quarry track + inner basalt mesa walls + open central coliseum
-    ridgeRot4(25, 21, 36, 25, 1.45, 2, 0.14);
-    ridgeRot4(21, 25, 25, 36, 1.45, 2, 0.14);
-    ridgeRot4(47.5, 2, 47.5, 11, 1.45, 2, 0.15);
-
-    // Symmetrical quarry oasis pools & small central monolith
-    blobRot4(47.5, 18, 2.3, 2.5, 3, 0.16);
-    blobRot4(centerCoord, centerCoord, 2.1, 2.1, 2, 0.14);
+    // 96x96 Frost Isle: zero rocks, light glacial water borders & lakes, central ice island surrounded by water with 4 wide bridges
+    for (let ty = 1; ty < tilesCount - 1; ty++) {
+      for (let tx = 1; tx < tilesCount - 1; tx++) {
+        const d = Math.hypot(tx - centerCoord, ty - centerCoord);
+        const wobble = (Math.sin(tx * 0.35 + ty * 0.27) + Math.cos((tx - ty) * 0.31)) * 0.38;
+        if (d + wobble <= 17.0 && d + wobble >= 10.8) {
+          setTile(tx, ty, 3);
+        } else if (d + wobble < 10.8) {
+          setTile(tx, ty, d < 7.8 ? 0 : 1);
+        }
+      }
+    }
+    // Gentle outer icy coves extending smoothly from perimeter water
+    blobRot4(47.5, 2.5, 3.0, 2.2, 3, 0.18);
+    // Four wide walkable bridges connecting mainland onto the central ice island (N, S, W, E)
+    for (let w = 46; w <= 49; w++) {
+      for (let span = 28; span <= 39; span++) {
+        setTileRot4(w, span, 4);
+      }
+    }
+    // Clear snowy landing pads at center and bridge approaches
+    clearCircleRot4(centerCoord, centerCoord, 9.2);
   } else if (mapId === 'fastest_box') {
     // 112x112 Fastest Map: 4 generous rock-walled corner boxes with wide single choke ramp + massive open central arena
     ridgeRot4(28.5, 1, 28.5, 22, 1.45, 2, 0.06);
@@ -662,8 +677,8 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     blobRot4(centerCoord, centerCoord, 2.3, 2.3, 2, 0.14);
   }
 
-  // Natural solid corner cliff cove extending smoothly from outer border (0,0) around starting berries
-  const carveCornerCoveRot4 = (cx: number, cy: number, clearRadius: number) => {
+  // Natural solid corner cove extending smoothly from outer border (0,0) around starting berries
+  const carveCornerCoveRot4 = (cx: number, cy: number, clearRadius: number, coveKind: TileKind = 2) => {
     const maxCoord = Math.max(cx, cy) + 4;
     for (let ty = 1; ty <= maxCoord; ty++) {
       for (let tx = 1; tx <= maxCoord; tx++) {
@@ -674,7 +689,7 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
         const taper = 0.65 * overX * overX + 0.65 * overY * overY;
         const jitter = (((hashTile(tx, ty) % 1000) / 1000) - 0.5) * 0.35;
         if (d + jitter >= clearRadius + taper) {
-          setTileRot4(tx, ty, 2);
+          setTileRot4(tx, ty, coveKind);
         }
       }
     }
@@ -843,12 +858,11 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     );
   } else if (mapId === 'crimson_quarry') {
     curveSpecs.push(
-      { cx: 12, cy: 12, qt: 0, amount: berryAmount, backKind: 2, isCornerStart: true, frontRadius: 8.2 },
-      { cx: 25, cy: 9, qt: 1, amount: berryAmount, backKind: 2, frontRadius: 7.8, backOuterRadius: 11.4 },
-      { cx: 9, cy: 25, qt: 3, amount: berryAmount, backKind: 2, frontRadius: 7.8, backOuterRadius: 11.4 },
-      { cx: 39, cy: 9, qt: 1, amount: 1200, backKind: 2, frontRadius: 7.8, backOuterRadius: 11.4 },
-      { cx: 9, cy: 39, qt: 3, amount: 1200, backKind: 2, frontRadius: 7.8, backOuterRadius: 11.4 },
-      { cx: 36, cy: 36, qt: 2, amount: 1250, backKind: 2, frontRadius: 8.2, backOuterRadius: 10.6 }
+      { cx: 12, cy: 12, qt: 0, amount: berryAmount, backKind: 3, isCornerStart: true, frontRadius: 8.2 },
+      { cx: 25, cy: 9, qt: 1, amount: berryAmount, backKind: 3, frontRadius: 7.8, backOuterRadius: 11.4 },
+      { cx: 9, cy: 25, qt: 3, amount: berryAmount, backKind: 3, frontRadius: 7.8, backOuterRadius: 11.4 },
+      { cx: 39, cy: 9, qt: 1, amount: 1200, backKind: 3, frontRadius: 7.8, backOuterRadius: 11.4 },
+      { cx: 9, cy: 39, qt: 3, amount: 1200, backKind: 3, frontRadius: 7.8, backOuterRadius: 11.4 }
     );
   } else if (mapId === 'thorn_maze') {
     // Berry groves are placed explicitly inside the hand-carved maze clearings below
@@ -885,7 +899,12 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
   if (!isFastest && mapId !== 'thorn_maze') {
     for (const spec of curveSpecs) {
       if (spec.isCornerStart) {
-        carveCornerCoveRot4(spec.cx, spec.cy, mapId === 'sunlit_bowl' ? 7.0 : 7.2);
+        carveCornerCoveRot4(
+          spec.cx,
+          spec.cy,
+          mapId === 'sunlit_bowl' ? 7.0 : 7.2,
+          mapId === 'crimson_quarry' ? 3 : 2
+        );
       } else if (useMirror4Curves) {
         const centers = mirror4Coords(spec.cx, spec.cy);
         for (let q = 0; q < 4; q++) {
@@ -1044,6 +1063,32 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
         }
       }
     }
+    if (mapId === 'crimson_quarry') {
+      // Rich symmetric berry clusters on the central ice island spaced >= 5.6 tiles from (47.5, 47.5) so a 3x3 HQ fits right in the middle
+      const islandCorner: Array<[number, number]> = [
+        [43, 43],
+        [42, 43],
+        [43, 42],
+        [44, 42],
+        [42, 44],
+      ];
+      const islandBerries: Array<[number, number]> = [];
+      for (const [bx, by] of islandCorner) {
+        for (const pt of rot4Coords(bx, by)) {
+          islandBerries.push(pt);
+        }
+      }
+      addBerryLine(islandBerries, midBerryAmount);
+
+      // Guarantee zero rocks exist anywhere on Frost Isle (all solid borders/backstops are light water)
+      for (let i = 0; i < tiles.length; i++) {
+        if (tiles[i] === 2) {
+          tiles[i] = 3;
+          blocked[i] = 1;
+          buildingBlocked[i] = 1;
+        }
+      }
+    }
   }
 
   // Mossy Ruins: Giant stepped mossy rock temple in the center with 4 wide staircases going out
@@ -1143,72 +1188,181 @@ export function createSkirmishMap(mapId: MapId = 'green_meadow'): GameMap {
     return false;
   };
 
-  const propSpacing = 3;
-  for (let ty = 2; ty < tilesCount - 2; ty += propSpacing) {
-    for (let tx = 2; tx < tilesCount - 2; tx += propSpacing) {
-      const h = hashTile(tx * 13 + 7, ty * 19 + 11);
+  if (mapId === 'canyon_pass') {
+    // Organic pseudorandom scatter across the desert (no grid rows or columns)
+    const rand01 = (seed: number, salt: number) => {
+      const s = Math.sin(seed * 127.1 + salt * 311.7) * 43758.5453123;
+      return s - Math.floor(s);
+    };
+    const placedDesert: Array<{ x: number; y: number; r: number }> = [];
+    const totalAttempts = 620;
+    for (let i = 0; i < totalAttempts; i++) {
+      const fx = 2.1 + rand01(i, 17) * (tilesCount - 4.2);
+      const fy = 2.1 + rand01(i, 43) * (tilesCount - 4.2);
+      const tx = Math.floor(fx);
+      const ty = Math.floor(fy);
       const t = tiles[ty * tilesCount + tx];
-      const wx = (tx + 0.25 + ((h % 50) / 100)) * TILE_SIZE;
-      const wy = (ty + 0.25 + (((h >>> 8) % 50) / 100)) * TILE_SIZE;
-      const rot = (((h >>> 12) % 360) * Math.PI) / 180;
-      const scale = 0.82 + ((h >>> 16) % 40) / 100;
-      const variant = (h >>> 20) % 4;
+      const wx = fx * TILE_SIZE;
+      const wy = fy * TILE_SIZE;
+      const rot = rand01(i, 71) * Math.PI * 2;
+      const scale = 0.78 + rand01(i, 97) * 0.46;
+      const variant = Math.floor(rand01(i, 131) * 4);
 
       if (t === 3) {
-        // Lily pads on water away from bridges
-        if (!hasAdjacentTile(tx, ty, 4) && h % 5 === 0) {
+        if (!hasAdjacentTile(tx, ty, 4) && rand01(i, 163) < 0.22) {
           props.push({ x: wx, y: wy, kind: 'lily_pad', rot, scale, variant });
         }
         continue;
       }
-
       if (t !== 0 && t !== 1) continue;
       if (nearStartOrBerry(tx, ty)) continue;
 
-      const nearWater = hasAdjacentTile(tx, ty, 3);
       const nearRock = hasAdjacentTile(tx, ty, 2);
-
-      if (nearWater && h % 3 === 0) {
+      const nearWater = hasAdjacentTile(tx, ty, 3);
+      if (nearWater && rand01(i, 191) < 0.35) {
         props.push({ x: wx, y: wy, kind: 'reeds', rot: 0, scale, variant });
         continue;
       }
 
+      const pick = rand01(i, 223);
       let kind: MapPropKind | null = null;
-      if (mapId === 'sunken_swamp' || mapId === 'split_isle') {
-        if (h % 9 === 1) kind = 'puddle';
-        else if (h % 13 === 2) kind = 'mushrooms';
-        else if (nearRock && h % 5 === 3) kind = 'fallen_log';
-      } else if (mapId === 'ruined_grove') {
-        if (h % 23 === 1) kind = 'ruin_stone';
-        else if (h % 29 === 3) kind = 'ruin_pillar';
-        else if (h % 19 === 2) kind = 'mushrooms';
-        else if (nearRock && h % 14 === 0) kind = 'fallen_log';
-        else if (h % 21 === 4) kind = 'wildflowers';
-      } else if (mapId === 'crimson_quarry' || mapId === 'canyon_pass') {
-        if (h % 7 === 1) kind = 'quarry_slate';
-        else if (h % 19 === 2) kind = 'ruin_stone';
-        else if (nearRock && h % 11 === 3) kind = 'fallen_log';
-      } else if (mapId === 'fastest_box') {
-        if (h % 10 === 1) kind = 'quarry_slate';
-        else if (h % 12 === 2) kind = 'wildflowers';
-        else if (nearRock && h % 8 === 0) kind = 'fallen_log';
-        else if (h % 17 === 3) kind = 'mushrooms';
-      } else if (mapId === 'sunlit_bowl') {
-        if (h % 6 === 1) kind = 'wildflowers';
-        else if (nearRock && h % 7 === 0) kind = 'fallen_log';
-        else if (h % 14 === 3) kind = 'mushrooms';
-      } else {
-        if (h % 10 === 1) kind = 'wildflowers';
-        else if (nearRock && h % 8 === 2) kind = 'fallen_log';
-        else if (h % 17 === 4) kind = 'mushrooms';
-      }
+      if (pick < (nearRock ? 0.38 : 0.26)) kind = 'cactus';
+      else if (pick < 0.68) kind = 'dry_grass';
+      else if (pick < 0.84) kind = 'quarry_slate';
+      if (!kind) continue;
 
-      if (mapId === 'sunken_swamp' && tx >= 46 && tx <= 49 && ty >= 46 && ty <= 49) {
+      const minGap = kind === 'cactus' ? 1.55 * TILE_SIZE : 1.05 * TILE_SIZE;
+      if (placedDesert.some((p) => Math.hypot(p.x - wx, p.y - wy) < Math.max(minGap, p.r))) continue;
+      placedDesert.push({ x: wx, y: wy, r: minGap * 0.8 });
+      props.push({ x: wx, y: wy, kind, rot, scale, variant });
+    }
+  } else if (mapId === 'crimson_quarry') {
+    // Frost Isle: organic large evergreen trees across the snow with impassable stump tiles (no rocks/lily pads)
+    const rand01 = (seed: number, salt: number) => {
+      const s = Math.sin(seed * 143.7 + salt * 289.3) * 43758.5453123;
+      return s - Math.floor(s);
+    };
+    const isNearWaterOrBridge = (tx: number, ty: number, rad: number) => {
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          const nx = tx + dx;
+          const ny = ty + dy;
+          if (nx < 0 || ny < 0 || nx >= tilesCount || ny >= tilesCount) return true;
+          const nt = tiles[ny * tilesCount + nx];
+          if (nt === 3 || nt === 4) return true;
+        }
+      }
+      return false;
+    };
+    const nearBaseOrBerryWide = (tx: number, ty: number) => {
+      for (const s of Object.values(starts)) {
+        if (Math.hypot(tx - (s.tx + 1.5), ty - (s.ty + 1.5)) < 8.5) return true;
+      }
+      // Keep evergreen stumps well outside any HQ build zone near berries (HQ sits ~5-6 tiles out + 3x3 footprint)
+      for (const r of resources) {
+        if (Math.hypot(tx - r.tx, ty - r.ty) < 8.2) return true;
+      }
+      return false;
+    };
+    const treePositions: Array<{ tx: number; ty: number }> = [];
+    // Scatter trees evenly around all 4 quadrants using deterministic pseudorandom sampling
+    const maxAttempts = 1800;
+    for (let i = 0; i < maxAttempts && treePositions.length < 155; i++) {
+      const tx = 4 + Math.floor(rand01(i, 19) * (tilesCount - 8));
+      const ty = 4 + Math.floor(rand01(i, 53) * (tilesCount - 8));
+      const idx = ty * tilesCount + tx;
+      if (tiles[idx] !== 0 && tiles[idx] !== 1) continue;
+      if (blocked[idx] || buildingBlocked[idx]) continue;
+      // Keep the entire central ice island clear so units and a central HQ have full room
+      const distCenter = Math.hypot(tx - centerCoord, ty - centerCoord);
+      if (distCenter < 12.0) continue;
+      // Keep bridge approaches clear along center N/S/W/E lanes
+      if ((Math.abs(tx - centerCoord) < 3.8 && distCenter < 24) || (Math.abs(ty - centerCoord) < 3.8 && distCenter < 24)) {
         continue;
       }
+      if (nearBaseOrBerryWide(tx, ty)) continue;
+      if (isNearWaterOrBridge(tx, ty, 2)) continue;
+      if (treePositions.some((p) => Math.hypot(p.tx - tx, p.ty - ty) < 3.2)) continue;
 
-      if (kind) {
-        props.push({ x: wx, y: wy, kind, rot, scale, variant });
+      treePositions.push({ tx, ty });
+      // Impassable stump tile — units walk around it and buildings cannot be placed on it
+      blocked[idx] = 1;
+      buildingBlocked[idx] = 1;
+      const scale = 0.88 + rand01(i, 89) * 0.34;
+      const variant = Math.floor(rand01(i, 127) * 4);
+      props.push({
+        x: (tx + 0.5) * TILE_SIZE,
+        y: (ty + 0.5) * TILE_SIZE,
+        kind: 'evergreen_tree',
+        rot: 0,
+        scale,
+        variant,
+      });
+    }
+  } else {
+    const propSpacing = 3;
+    for (let ty = 2; ty < tilesCount - 2; ty += propSpacing) {
+      for (let tx = 2; tx < tilesCount - 2; tx += propSpacing) {
+        const h = hashTile(tx * 13 + 7, ty * 19 + 11);
+        const t = tiles[ty * tilesCount + tx];
+        const wx = (tx + 0.25 + ((h % 50) / 100)) * TILE_SIZE;
+        const wy = (ty + 0.25 + (((h >>> 8) % 50) / 100)) * TILE_SIZE;
+        const rot = (((h >>> 12) % 360) * Math.PI) / 180;
+        const scale = 0.82 + ((h >>> 16) % 40) / 100;
+        const variant = (h >>> 20) % 4;
+
+        if (t === 3) {
+          // Lily pads on water away from bridges
+          if (!hasAdjacentTile(tx, ty, 4) && h % 5 === 0) {
+            props.push({ x: wx, y: wy, kind: 'lily_pad', rot, scale, variant });
+          }
+          continue;
+        }
+
+        if (t !== 0 && t !== 1) continue;
+        if (nearStartOrBerry(tx, ty)) continue;
+
+        const nearWater = hasAdjacentTile(tx, ty, 3);
+        const nearRock = hasAdjacentTile(tx, ty, 2);
+
+        if (nearWater && h % 3 === 0) {
+          props.push({ x: wx, y: wy, kind: 'reeds', rot: 0, scale, variant });
+          continue;
+        }
+
+        let kind: MapPropKind | null = null;
+        if (mapId === 'sunken_swamp' || mapId === 'split_isle') {
+          if (h % 9 === 1) kind = 'puddle';
+          else if (h % 13 === 2) kind = 'mushrooms';
+          else if (nearRock && h % 5 === 3) kind = 'fallen_log';
+        } else if (mapId === 'ruined_grove') {
+          if (h % 23 === 1) kind = 'ruin_stone';
+          else if (h % 29 === 3) kind = 'ruin_pillar';
+          else if (h % 19 === 2) kind = 'mushrooms';
+          else if (nearRock && h % 14 === 0) kind = 'fallen_log';
+          else if (h % 21 === 4) kind = 'wildflowers';
+        } else if (mapId === 'fastest_box') {
+          if (h % 10 === 1) kind = 'quarry_slate';
+          else if (h % 12 === 2) kind = 'wildflowers';
+          else if (nearRock && h % 8 === 0) kind = 'fallen_log';
+          else if (h % 17 === 3) kind = 'mushrooms';
+        } else if (mapId === 'sunlit_bowl') {
+          if (h % 6 === 1) kind = 'wildflowers';
+          else if (nearRock && h % 7 === 0) kind = 'fallen_log';
+          else if (h % 14 === 3) kind = 'mushrooms';
+        } else {
+          if (h % 10 === 1) kind = 'wildflowers';
+          else if (nearRock && h % 8 === 2) kind = 'fallen_log';
+          else if (h % 17 === 4) kind = 'mushrooms';
+        }
+
+        if (mapId === 'sunken_swamp' && tx >= 46 && tx <= 49 && ty >= 46 && ty <= 49) {
+          continue;
+        }
+
+        if (kind) {
+          props.push({ x: wx, y: wy, kind, rot, scale, variant });
+        }
       }
     }
   }
@@ -1405,6 +1559,8 @@ export function createSandboxMap(): GameMap {
     }
   }
 
+  const sandboxResources: ResourceNode[] = [];
+
   return {
     mapId: 'green_meadow',
     mapTiles: tilesCount,
@@ -1415,7 +1571,7 @@ export function createSandboxMap(): GameMap {
     buildingBlocked,
     creep,
     fog,
-    resources: [],
+    resources: sandboxResources,
     props: [],
     obstacles: [],
     hazards: [],
@@ -1460,7 +1616,7 @@ export function findTilePathEx(
   startY: number,
   goalX: number,
   goalY: number,
-  maxSteps = 1000,
+  maxSteps = 4500,
   canSwim = false,
   rockOnly = false,
   unitOwner?: PlayerSlot,
@@ -1537,9 +1693,10 @@ export function findTilePathEx(
     const goalTileY = goalY / TILE_SIZE - 0.5;
     const startTileX = startX / TILE_SIZE - 0.5;
     const startTileY = startY / TILE_SIZE - 0.5;
-    for (let r = 1; r <= 5; r++) {
+    for (let r = 1; r <= 9; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
           const nx = gx + dx;
           const ny = gy + dy;
           if (nx <= 0 || ny <= 0 || nx >= tilesCount - 1 || ny >= tilesCount - 1) continue;
@@ -1577,9 +1734,47 @@ export function findTilePathEx(
   const startBlocked = isTileBlocked(startIdx) && !isSeamTile(sx, sy);
   gScore[startIdx] = 0;
 
-  const open: number[] = [startIdx];
   const fScore = new Float32Array(total).fill(1e9);
+  const inOpen = new Uint8Array(total);
   fScore[startIdx] = Math.hypot(gx - sx, gy - sy);
+
+  // Fast binary min-heap keyed by fScore (handles large maps & detours without frame drops)
+  const heap: number[] = [];
+  const heapPush = (node: number) => {
+    let i = heap.length;
+    heap.push(node);
+    const nf = fScore[node];
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (fScore[heap[p]] <= nf) break;
+      heap[i] = heap[p];
+      i = p;
+    }
+    heap[i] = node;
+  };
+  const heapPop = (): number => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      const lf = fScore[last];
+      let i = 0;
+      const len = heap.length;
+      while (true) {
+        let best = i;
+        const l = (i << 1) + 1;
+        const r = l + 1;
+        if (l < len && fScore[heap[l]] < lf) best = l;
+        if (r < len && fScore[heap[r]] < (best === i ? lf : fScore[heap[best]])) best = r;
+        if (best === i) break;
+        heap[i] = heap[best];
+        i = best;
+      }
+      heap[i] = last;
+    }
+    return top;
+  };
+  heapPush(startIdx);
+  inOpen[startIdx] = 1;
 
   const dirs = [
     [1, 0, 1],
@@ -1596,20 +1791,10 @@ export function findTilePathEx(
   let closestIdx = startIdx;
   let closestH = fScore[startIdx];
 
-  while (open.length > 0 && steps < maxSteps) {
+  while (heap.length > 0 && steps < maxSteps) {
+    const curr = heapPop();
+    if (closed[curr]) continue;
     steps++;
-    let bestPos = 0;
-    let bestF = fScore[open[0]];
-    for (let i = 1; i < open.length; i++) {
-      const f = fScore[open[i]];
-      if (f < bestF) {
-        bestF = f;
-        bestPos = i;
-      }
-    }
-    const curr = open[bestPos];
-    open[bestPos] = open[open.length - 1];
-    open.pop();
 
     if (curr === goalIdx) {
       closestIdx = curr;
@@ -1625,7 +1810,7 @@ export function findTilePathEx(
       closestIdx = curr;
     }
 
-    const escapingStart = startBlocked && curr === startIdx;
+    const escapingStart = startBlocked && gScore[curr] < 1.5;
     const currRSeam = isSmall && hasRightSeam(cx, cy);
     const currBSeam = isSmall && hasBottomSeam(cx, cy);
     const currSeam = currRSeam || currBSeam;
@@ -1683,10 +1868,9 @@ export function findTilePathEx(
       if (tentative < gScore[nIdx]) {
         cameFrom[nIdx] = curr;
         gScore[nIdx] = tentative;
-        fScore[nIdx] = tentative + Math.hypot(gx - nx, gy - ny);
-        if (!open.includes(nIdx)) {
-          open.push(nIdx);
-        }
+        fScore[nIdx] = tentative + Math.hypot(gx - nx, gy - ny) * 1.001;
+        heapPush(nIdx);
+        inOpen[nIdx] = 1;
       }
     }
   }

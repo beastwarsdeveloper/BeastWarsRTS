@@ -32,7 +32,7 @@ const MAP_TACTICAL_NOTES: Record<
     difficulty: 'Tactical',
     resources: '12 berry groves',
     summary:
-      'Massive border canyon spines, diagonal bluffs, and a walled central gorge carve distinct tactical passes and sheltered flank pockets.',
+      'Sun-baked desert sands, warm sandstone canyon walls, scattered cacti, and dry scrub carve tactical passes and sheltered flank pockets.',
   },
   thorn_maze: {
     difficulty: 'Tactical',
@@ -66,9 +66,9 @@ const MAP_TACTICAL_NOTES: Record<
   },
   crimson_quarry: {
     difficulty: 'Epic',
-    resources: '24 quarry groves',
+    resources: '24+ berry groves',
     summary:
-      'Vast quarry arena featuring an outer perimeter ring highway, basalt crescent ridges, oasis pools, and an open central coliseum.',
+      'Snow-blanketed evergreen wilderness framed by bright icy waters with a rich central berry island connected by four bridges.',
   },
   fastest_box: {
     difficulty: 'Fastest',
@@ -91,15 +91,35 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
   const cellW = w / mapTiles;
   const cellH = h / mapTiles;
 
-  ctx.fillStyle = '#5da152';
+  const isDesert = mapId === 'canyon_pass';
+  const isSnow = mapId === 'crimson_quarry';
+  const isMidDarkGrass = mapId === 'split_isle';
+  const isDarkGrass = mapId === 'ruined_grove' || mapId === 'sunken_swamp';
+  ctx.fillStyle = isDesert
+    ? '#dfbe84'
+    : isSnow
+    ? '#e2edf5'
+    : isMidDarkGrass
+    ? '#539049'
+    : isDarkGrass
+    ? '#487e3f'
+    : '#5da152';
   ctx.fillRect(0, 0, w, h);
 
-  // 1. Subtle grass turf tone
+  // 1. Subtle ground tone (grass turf, desert dunes, or snow drifts)
   for (let ty = 0; ty < mapTiles; ty++) {
     for (let tx = 0; tx < mapTiles; tx++) {
       const tile = map.tiles[ty * mapTiles + tx];
       if (tile === 1) {
-        ctx.fillStyle = '#4c8743';
+        ctx.fillStyle = isDesert
+          ? '#cca265'
+          : isSnow
+          ? '#c6d9ea'
+          : isMidDarkGrass
+          ? '#44793c'
+          : isDarkGrass
+          ? '#3b6933'
+          : '#4c8743';
         ctx.fillRect(tx * cellW, ty * cellH, Math.ceil(cellW), Math.ceil(cellH));
       }
     }
@@ -185,7 +205,7 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
     }
   };
 
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = isSnow ? '#a8e4f5' : '#38bdf8';
   for (let ty = 0; ty < mapTiles; ty++) {
     for (let tx = 0; tx < mapTiles; tx++) {
       if (isWater(tx, ty)) drawWaterCell(tx, ty, 0, cellW * 0.48);
@@ -193,7 +213,7 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
   }
   drawWaterFillets(cellW * 0.45);
 
-  ctx.fillStyle = '#2563eb';
+  ctx.fillStyle = isSnow ? '#73cce8' : '#2563eb';
   for (let ty = 0; ty < mapTiles; ty++) {
     for (let tx = 0; tx < mapTiles; tx++) {
       if (isWater(tx, ty)) drawWaterCell(tx, ty, cellW * 0.14, cellW * 0.36);
@@ -230,17 +250,17 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
           }
         }
       } else if (tile === 2) {
-        ctx.fillStyle = '#485745';
+        ctx.fillStyle = isDesert ? '#9b6039' : '#485745';
         ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
         if (detailed) {
           const topOpen = ty > 0 && map.tiles[(ty - 1) * mapTiles + tx] !== 2;
           const botOpen = ty < mapTiles - 1 && map.tiles[(ty + 1) * mapTiles + tx] !== 2;
           if (topOpen) {
-            ctx.fillStyle = '#6c7e68';
+            ctx.fillStyle = isDesert ? '#d29a68' : '#6c7e68';
             ctx.fillRect(px, py, Math.ceil(cellW), Math.max(1.5, cellH * 0.28));
           }
           if (botOpen) {
-            ctx.fillStyle = '#263024';
+            ctx.fillStyle = isDesert ? '#54311c' : '#263024';
             ctx.fillRect(px, py + cellH * 0.72, Math.ceil(cellW), Math.max(1.5, cellH * 0.28));
           }
         }
@@ -278,6 +298,30 @@ function renderMapToCanvas(canvas: HTMLCanvasElement, mapId: MapId, detailed: bo
         const s = detailed ? Math.max(1.6, cellW * 0.26) : Math.max(1.1, cellW * 0.2);
         ctx.fillRect(cx - s, cy - s * 0.35, s * 2, s * 0.7);
         ctx.fillRect(cx - s * 0.35, cy - s, s * 0.7, s * 2);
+      } else if (p.kind === 'cactus') {
+        const cx = (p.x / TILE_SIZE) * cellW;
+        const cy = (p.y / TILE_SIZE) * cellH;
+        ctx.fillStyle = '#2f6f3e';
+        const r = detailed ? Math.max(1.5, cellW * 0.26) : Math.max(1.0, cellW * 0.2);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'evergreen_tree') {
+        const cx = (p.x / TILE_SIZE) * cellW;
+        const cy = (p.y / TILE_SIZE) * cellH;
+        const r = detailed ? Math.max(2.2, cellW * 0.62 * p.scale) : Math.max(1.6, cellW * 0.56 * p.scale);
+        ctx.fillStyle = '#14382c';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#265c49';
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.12, cy - r * 0.12, r * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#eef6fb';
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.18, cy - r * 0.18, r * 0.34, 0, Math.PI * 2);
+        ctx.fill();
       } else if (p.kind === 'swamp_tree') {
         const cx = (p.x / TILE_SIZE) * cellW;
         const cy = (p.y / TILE_SIZE) * cellH;

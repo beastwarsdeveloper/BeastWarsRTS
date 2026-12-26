@@ -59,7 +59,8 @@ export type ProjectileStyle =
   | 'stink'
   | 'glue'
   | 'seed'
-  | 'boulder';
+  | 'boulder'
+  | 'blood';
 
 export interface UnitDef {
   id: string;
@@ -102,7 +103,10 @@ export interface UnitDef {
   isRanged?: boolean;
   targetsAir?: boolean;
   projectileStyle?: ProjectileStyle;
+  windupTime?: number;
+  selfHpCost?: number;
   size: number;
+  maxCount?: number;
   trainedAt: string;
   requiredBuilding?: string;
   upgradeId?: string;
@@ -206,7 +210,10 @@ export type MapPropKind =
   | 'quarry_slate'
   | 'puddle'
   | 'clover_4leaf'
-  | 'swamp_tree';
+  | 'swamp_tree'
+  | 'cactus'
+  | 'dry_grass'
+  | 'evergreen_tree';
 
 export interface MapProp {
   x: number;
@@ -382,6 +389,11 @@ export interface Unit {
   sprayAnimTimer?: number;
   siegeState?: 'none' | 'entering' | 'sieged' | 'exiting';
   siegeTimer?: number;
+  attackWindupTimer?: number;
+  windupTargetX?: number;
+  windupTargetY?: number;
+  windupTargetId?: number | null;
+  bloodAimEye?: number;
 }
 
 export interface ProductionItem {
@@ -468,6 +480,9 @@ export interface Projectile {
   upgraded?: boolean;
   flightTime?: number;
   hitBuildingIds?: number[];
+  hitUnitIds?: number[];
+  piercing?: boolean;
+  disableDuration?: number;
   targetIsAirborne?: boolean;
   groundTargeted?: boolean;
   allowSelfTarget?: boolean;
@@ -500,6 +515,7 @@ export interface GroundScorch {
     | 'egg_splatter'
     | 'crimson_splatter'
     | 'dark_crimson_splatter'
+    | 'dung_splatter'
     | 'dirt_debris'
     | 'amber_debris'
     | 'ice_debris';

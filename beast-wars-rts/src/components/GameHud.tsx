@@ -126,7 +126,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   );
 
   const hasHarvestersSelected = useMemo(
-    () => hud.selectedUnitsSummary.some((u) => UNIT_DEFS[u.defId]?.isWorker && !UNIT_DEFS[u.defId]?.cannotGather),
+    () =>
+      hud.selectedUnitsSummary.some(
+        (u) => UNIT_DEFS[u.defId]?.isWorker && !UNIT_DEFS[u.defId]?.cannotGather
+      ),
     [hud.selectedUnitsSummary]
   );
   const hasBuildersSelected = useMemo(
@@ -387,7 +390,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 Army
               </button>
-              {hud.isOnline && !hud.isSandbox && !hud.isReplay && onSurrender && (hud.phase === 'PLAYING' || hud.phase === 'PAUSED') && (
+              {!hud.isSandbox && !hud.isReplay && onSurrender && (hud.phase === 'PLAYING' || hud.phase === 'PAUSED') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2396,14 +2399,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                           </div>
                         ) : (
                           <div
-                            className={`text-[10px] font-data flex items-center gap-1 leading-tight ${
+                            className={`text-[9.5px] font-data flex items-center justify-center gap-0.5 leading-tight flex-wrap ${
                               tooPoor ? 'text-rose-300' : 'text-stone-100'
                             }`}
                           >
-                            <img src={berryIconUrl} alt="b" className="w-3 h-3" />
+                            <img src={berryIconUrl} alt="b" className="w-2.5 h-2.5" />
                             <span>{udef.mineralCost}</span>
-                            <span className="text-[#a89c7c]">·</span>
-                            <PawPrint className="w-2.5 h-2.5 text-[#a89c7c]" />
+                            <PawPrint className="w-2.5 h-2.5 text-[#a89c7c] ml-0.5" />
                             <span>{udef.supplyCost}</span>
                           </div>
                         )}
@@ -2428,7 +2430,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                         disabled={maxed || isResearchingOther || (isQueuedHere && hud.isReplay)}
                         onClick={() => {
                           if (isQueuedHere) {
-                            if (!hud.isReplay) {
+                            if (!hud.isReplay && queuedIdx >= 0) {
                               engineRef.current?.uiCancelQueueItem(
                                 queuedIdx,
                                 'upgrade',

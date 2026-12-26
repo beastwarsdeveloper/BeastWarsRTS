@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Film, Flag, Heart, Home, Play, RotateCcw, Settings, Users } from 'lucide-react';
 import { MAPS, PLAYER_COLORS, RACES } from '../game/factions';
 import { sound } from '../game/sound';
@@ -22,6 +22,146 @@ function formatDuration(sec: number): string {
   const s = Math.floor(sec % 60);
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
+
+const CONFETTI_COLORS = [
+  '#fbd85d',
+  '#34d399',
+  '#60a5fa',
+  '#f472b6',
+  '#fb923c',
+  '#c084fc',
+  '#fde68a',
+  '#ffffff',
+];
+
+const VictoryConfetti: React.FC = () => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    interface Piece {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      w: number;
+      h: number;
+      color: string;
+      rot: number;
+      vrot: number;
+      tilt: number;
+      vtilt: number;
+      life: number;
+      maxLife: number;
+    }
+
+    const pieces: Piece[] = [];
+    const spawnCannon = (originX: number, originY: number, baseAngle: number, spread: number, count: number, minSpd: number, maxSpd: number) => {
+      for (let i = 0; i < count; i++) {
+        const ang = baseAngle + (Math.random() - 0.5) * spread;
+        const spd = minSpd + Math.random() * (maxSpd - minSpd);
+        const isRibbon = Math.random() < 0.3;
+        const maxLife = 3.2 + Math.random() * 2.0;
+        pieces.push({
+          x: originX + (Math.random() - 0.5) * 24,
+          y: originY + (Math.random() - 0.5) * 18,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          w: isRibbon ? 4 + Math.random() * 3 : 6 + Math.random() * 5,
+          h: isRibbon ? 13 + Math.random() * 6 : 4 + Math.random() * 4,
+          color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 11,
+          tilt: Math.random() * Math.PI * 2,
+          vtilt: (Math.random() - 0.5) * 12,
+          life: maxLife,
+          maxLife,
+        });
+      }
+    };
+
+    const w = () => window.innerWidth;
+    const h = () => window.innerHeight;
+
+    // Opening celebratory pop from both sides + center fountain
+    spawnCannon(w() * 0.14, h() * 0.68, -Math.PI * 0.36, 0.58, 52, 420, 760);
+    spawnCannon(w() * 0.86, h() * 0.68, -Math.PI * 0.64, 0.58, 52, 420, 760);
+    spawnCannon(w() * 0.5, h() * 0.42, -Math.PI * 0.5, 1.35, 42, 260, 560);
+
+    // Second wave pop slightly after for extra reward feel
+    const wave2 = window.setTimeout(() => {
+      spawnCannon(w() * 0.25, h() * 0.72, -Math.PI * 0.42, 0.62, 34, 380, 680);
+      spawnCannon(w() * 0.75, h() * 0.72, -Math.PI * 0.58, 0.62, 34, 380, 680);
+    }, 520);
+
+    let rafId = 0;
+    const startTs = performance.now();
+    let lastTs = startTs;
+
+    const frame = (ts: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+      const vw = w();
+      const vh = h();
+      ctx.clearRect(0, 0, vw, vh);
+
+      for (let i = pieces.length - 1; i >= 0; i--) {
+        const p = pieces[i];
+        p.life -= dt;
+        if (p.life <= 0 || p.y > vh + 40) {
+          pieces.splice(i, 1);
+          continue;
+        }
+        // Air drag + fluttering gravity
+        p.vx *= Math.pow(0.28, dt);
+        p.vy = p.vy * Math.pow(0.45, dt) + 360 * dt;
+        p.x += (p.vx + Math.sin(p.tilt * 1.3) * 28) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vrot * dt;
+        p.tilt += p.vtilt * dt;
+
+        const alpha = Math.min(1, p.life / 0.85);
+        const flipScaleY = 0.2 + Math.abs(Math.cos(p.tilt)) * 0.8;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.scale(1, flipScaleY);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w * 0.5, -p.h * 0.5, p.w, p.h);
+        ctx.restore();
+      }
+
+      if (pieces.length > 0 || ts - startTs < 650) {
+        rafId = window.requestAnimationFrame(frame);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(frame);
+
+    return () => {
+      window.clearTimeout(wave2);
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
+
+  return <canvas ref={canvasRef} className="fixed inset-0 z-50 pointer-events-none" aria-hidden="true" />;
+};
 
 export const MatchModal: React.FC<MatchModalProps> = ({
   hud,
@@ -79,7 +219,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-5">
-      <div className="bw-panel rounded-2xl w-full max-w-lg p-6 text-stone-100">
+      {isVictory && <VictoryConfetti />}
+      <div className="bw-panel rounded-2xl w-full max-w-lg p-6 text-stone-100 relative z-10">
         <div className={`font-pixel text-2xl ${titleColor}`}>{title}</div>
         <div className="text-xs text-[#cbbd9b] mt-1.5 font-data leading-relaxed">
           {hud.isSandbox ? (
@@ -266,7 +407,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                   <Play className="w-3.5 h-3.5 fill-current" />
                   <span>Resume</span>
                 </button>
-                {hud.isOnline && !hud.isSandbox && !hud.isReplay && onSurrender && (
+                {!hud.isSandbox && !hud.isReplay && onSurrender && (
                   <button
                     type="button"
                     onClick={() => {

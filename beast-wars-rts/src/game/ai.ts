@@ -54,6 +54,9 @@ export class AiController {
   private waveUnitIds = new Set<number>();
   private waveRetreatUntil = 0;
   private spottedEnemyBuildings = new Map<number, Building>();
+  private collectorReactAt = new Map<number, number>();
+  private baseThreatSince = 0;
+  private nextEasyProdAt = 0;
 
   constructor(owner: PlayerSlot) {
     this.owner = owner;
@@ -116,8 +119,8 @@ export class AiController {
         : difficulty === 'hard'
         ? 0.85
         : difficulty === 'normal'
-        ? 1.25
-        : 2.0;
+        ? 2.4
+        : 4.0;
     if (this.thinkTimer > 0) return;
     this.thinkTimer = interval;
 
@@ -223,18 +226,37 @@ export class AiController {
       }
     }
 
+    const isSlowCollectorAi = difficulty === 'easy' || difficulty === 'normal';
+    const collectorDetectRadius = difficulty === 'easy' ? 95 : difficulty === 'normal' ? 120 : 175;
+    const collectorReactDelay = difficulty === 'easy' ? 3.8 : difficulty === 'normal' ? 2.6 : 0;
+
     let attackedWorkerThreat: { wx: number; wy: number; enemy: Unit } | null = null;
     const threatenedWorkers: Array<{ w: Unit; threat: Unit }> = [];
     for (const w of workers) {
       if (w.transportId != null) continue;
-      const nearbyEnemy = this.findNearestHostileUnit(w.x, w.y, 175, enemyUnits);
-      const recentlyHit = now - (w.lastDamagedAt ?? -99) <= 2.6;
-      const urgentThreat = nearbyEnemy ?? (recentlyHit ? this.findNearestHostileUnit(w.x, w.y, 265, enemyUnits) : null);
+      const nearbyEnemy = this.findNearestHostileUnit(w.x, w.y, collectorDetectRadius, enemyUnits);
+      const recentlyHit = now - (w.lastDamagedAt ?? -99) <= (isSlowCollectorAi ? 1.8 : 2.6);
+      const urgentThreat =
+        difficulty === 'easy'
+          ? recentlyHit
+            ? this.findNearestHostileUnit(w.x, w.y, 165, enemyUnits)
+            : nearbyEnemy
+          : nearbyEnemy ?? (recentlyHit ? this.findNearestHostileUnit(w.x, w.y, isSlowCollectorAi ? 185 : 265, enemyUnits) : null);
       if (urgentThreat) {
+        if (collectorReactDelay > 0) {
+          const readyAt = this.collectorReactAt.get(w.id);
+          if (readyAt == null) {
+            this.collectorReactAt.set(w.id, now + collectorReactDelay);
+            continue;
+          }
+          if (now < readyAt) continue;
+        }
         threatenedWorkers.push({ w, threat: urgentThreat });
         if (!attackedWorkerThreat) {
           attackedWorkerThreat = { wx: w.x, wy: w.y, enemy: urgentThreat };
         }
+      } else {
+        this.collectorReactAt.delete(w.id);
       }
     }
 
@@ -266,7 +288,7 @@ export class AiController {
       const defendersAlreadyHandling = localCombatDefenders.length >= 2 && combatDefenderDps * 3.0 >= localEnemyHp;
 
       const fightingWorkerIds = new Set<number>();
-      if (allGroundTargetable && !defendersAlreadyHandling && localEnemies.length <= 3) {
+      if (difficulty !== 'easy' && allGroundTargetable && !defendersAlreadyHandling && localEnemies.length <= 3) {
         const localEnemyDps = localEnemies.reduce((sum, eu) => {
           const eDef = UNIT_DEFS[eu.defId];
           if (!eDef || eDef.attackDamage <= 0) return sum;
@@ -285,7 +307,7 @@ export class AiController {
               w.order !== 'repair' &&
               w.order !== 'excavate' &&
               (UNIT_DEFS[w.defId]?.attackDamage ?? 0) > 0 &&
-              Math.hypot(w.x - primaryThreat.x, w.y - primaryThreat.y) <= 310 &&
+              Math.hypot(w.x - primaryThreat.x, w.y - primaryThreat.y) <= (difficulty === 'normal' ? 210 : 310) &&
               !(w.hp <= w.maxHp * 0.34 && w.shield <= 0)
           )
           .sort((a, b) => {
@@ -294,9 +316,9 @@ export class AiController {
             return da - db;
           });
 
-        const safetyMult = difficulty === 'easy' ? 1.65 : 1.4;
+        const safetyMult = difficulty === 'normal' ? 1.9 : 1.4;
         let neededCount = 0;
-        const maxPull = Math.min(candidateWorkers.length, 10);
+        const maxPull = Math.min(candidateWorkers.length, difficulty === 'normal' ? 3 : 10);
         for (let k = 1; k <= maxPull; k++) {
           const squad = candidateWorkers.slice(0, k);
           const crowdFactor = k <= 4 ? 0.92 : k <= 7 ? 0.8 : 0.7;
@@ -326,10 +348,11 @@ export class AiController {
         }
 
         if (neededCount > 0) {
+          const maxSquadCap = difficulty === 'normal' ? 3 : 10;
           const pullCount =
             neededCount === 1 && localEnemyHp <= 20
-              ? Math.min(candidateWorkers.length, 2)
-              : Math.min(candidateWorkers.length, Math.max(2, neededCount + 1), 10);
+              ? Math.min(candidateWorkers.length, 2, maxSquadCap)
+              : Math.min(candidateWorkers.length, Math.max(2, neededCount + 1), maxSquadCap);
           const pullSquad = candidateWorkers.slice(0, pullCount);
           for (const w of pullSquad) {
             fightingWorkerIds.add(w.id);
@@ -371,6 +394,7 @@ export class AiController {
     const threatenedIds = new Set(threatenedWorkers.map((t) => t.w.id));
     for (const w of workers) {
       if (w.transportId != null || threatenedIds.has(w.id) || this.workerDefenderTargets.has(w.id)) continue;
+      if (isSlowCollectorAi) continue;
       const recentlyHit = now - (w.lastDamagedAt ?? -99) <= 2.6;
       if (recentlyHit) {
         const safeHq =
@@ -562,9 +586,9 @@ export class AiController {
     const completedHqs = Math.max(1, hqs.filter((h) => h.isComplete).length);
     const desiredHarvestersTotal = singleBushMode
       ? difficulty === 'easy'
-        ? 6
+        ? 4
         : difficulty === 'normal'
-        ? 10
+        ? 9
         : difficulty === 'impossible'
         ? 15
         : 12
@@ -577,8 +601,8 @@ export class AiController {
         ? 24
         : 19
       : difficulty === 'normal'
-      ? 15
-      : 6;
+      ? 13
+      : 4;
     const perHqHarvesters =
       difficulty === 'impossible' ? (race === 'insects' ? 13 : 12) : difficulty === 'hard' ? 9 : 8;
     const maxDesiredHarvesters = singleBushMode
@@ -629,7 +653,9 @@ export class AiController {
     const nearBaseThreat =
       attackedWorkerThreat?.enemy ??
       enemyUnits.find((eu) =>
-        myBuildings.some((b) => Math.hypot(eu.x - b.x, eu.y - b.y) < (difficulty === 'easy' ? 310 : 410))
+        myBuildings.some(
+          (b) => Math.hypot(eu.x - b.x, eu.y - b.y) < (difficulty === 'easy' ? 230 : difficulty === 'normal' ? 320 : 410)
+        )
       );
 
     // Strict completed-building & planned-building helpers (same rules as human player)
@@ -715,7 +741,7 @@ export class AiController {
     // 5. SUPPLY BUILDINGS
     // =========================================================================
     const supplyBuffer = difficulty === 'impossible' ? 8 : difficulty === 'hard' ? 4 : 3;
-    const supplyCapCeiling = difficulty === 'easy' ? 48 : difficulty === 'normal' ? 85 : 150;
+    const supplyCapCeiling = difficulty === 'easy' ? 36 : difficulty === 'normal' ? 80 : 150;
     const supplyInProgressCount =
       myBuildings.filter((b) => b.defId === meta.supplyId && !b.isComplete).length +
       myUnits.filter(
@@ -884,22 +910,27 @@ export class AiController {
     // 10. BASE & EXPANSION DEFENSE + DEFENDER RECOVERY
     // =========================================================================
     if (nearBaseThreat) {
-      const rallyRadius = difficulty === 'impossible' || difficulty === 'hard' ? 880 : 580;
-      const defenders = combatUnits.filter(
-        (u) =>
-          !this.raidSquadIds.has(u.id) &&
-          !this.waveUnitIds.has(u.id) &&
-          (u.order === 'idle' ||
-            u.order === 'hold' ||
-            u.order === 'attackMove' ||
-            Math.hypot(u.x - nearBaseThreat.x, u.y - nearBaseThreat.y) <= rallyRadius)
-      );
-      if (defenders.length > 0) {
-        for (const d of defenders) this.defendingUnitIds.add(d.id);
-        this.defenderReleaseAt = now + 4.5;
-        cb.issueAttackMove(defenders, nearBaseThreat.x, nearBaseThreat.y);
+      if (this.baseThreatSince === 0) this.baseThreatSince = now;
+      const rallyDelay = difficulty === 'easy' ? 3.5 : difficulty === 'normal' ? 1.8 : 0;
+      if (now - this.baseThreatSince >= rallyDelay) {
+        const rallyRadius = difficulty === 'impossible' || difficulty === 'hard' ? 880 : difficulty === 'normal' ? 480 : 340;
+        const defenders = combatUnits.filter(
+          (u) =>
+            !this.raidSquadIds.has(u.id) &&
+            !this.waveUnitIds.has(u.id) &&
+            (u.order === 'idle' ||
+              u.order === 'hold' ||
+              u.order === 'attackMove' ||
+              Math.hypot(u.x - nearBaseThreat.x, u.y - nearBaseThreat.y) <= rallyRadius)
+        );
+        if (defenders.length > 0) {
+          for (const d of defenders) this.defendingUnitIds.add(d.id);
+          this.defenderReleaseAt = now + (difficulty === 'easy' ? 6.0 : 4.5);
+          cb.issueAttackMove(defenders, nearBaseThreat.x, nearBaseThreat.y);
+        }
       }
     } else if (now >= this.defenderReleaseAt && this.defendingUnitIds.size > 0) {
+      this.baseThreatSince = 0;
       const lingering = combatUnits.filter(
         (u) => this.defendingUnitIds.has(u.id) && (u.order === 'idle' || u.order === 'attackMove')
       );
@@ -1097,18 +1128,21 @@ export class AiController {
     }
 
     if (difficulty === 'easy') {
+      // Easy AI progresses gently so new players have plenty of time to learn and build up
+      const now = cb.timeElapsed;
+      if (now < 45) return;
       const turretCap = this.easyFlavor === 'ranged_poke' ? 1 : 0;
-      const larvasWanted = this.easyFlavor === 'swarm_rush' ? 2 : 1;
+      const larvasWanted = 1;
       const easyTurretId = race === 'insects' ? 'i_flickweed' : turretId;
       if (countOf(t1Id) === 0) {
         tryBuildChecked(t1Id, mainHq, 0, 0, 14);
-      } else if (race === 'insects' && countOf('i_supply') < larvasWanted && doneOf(t1Id)) {
+      } else if (race === 'insects' && countOf('i_supply') < larvasWanted && doneOf(t1Id) && now >= 95) {
         tryBuildChecked('i_supply', mainHq, 0, 0, 14);
-      } else if (this.easyFlavor === 'heavy_brawler' && countOf(t2Id) === 0 && aiPlayer.minerals >= 260) {
+      } else if (this.easyFlavor === 'heavy_brawler' && countOf(t2Id) === 0 && now >= 220 && aiPlayer.minerals >= 360) {
         tryBuildChecked(t2Id, mainHq, 0, 0, 14);
-      } else if (this.easyFlavor === 'ranged_poke' && countOf(specId) === 0 && aiPlayer.minerals >= 240) {
+      } else if (this.easyFlavor === 'ranged_poke' && countOf(specId) === 0 && now >= 210 && aiPlayer.minerals >= 340) {
         tryBuildChecked(specId, mainHq, 0, 0, 14);
-      } else if (getTurretCount() < turretCap && combatCount >= 4 && aiPlayer.minerals >= 220) {
+      } else if (getTurretCount() < turretCap && now >= 150 && combatCount >= 5 && aiPlayer.minerals >= 260) {
         tryBuildChecked(easyTurretId, mainHq, frontDx, frontDy, 13);
       }
       return;
@@ -1275,9 +1309,9 @@ export class AiController {
       (b) => b.isComplete && (BUILDING_DEFS[b.defId]?.upgrades?.length ?? 0) > 0
     );
     const minArmyBeforeUpgrades =
-      difficulty === 'impossible' ? 5 : difficulty === 'hard' ? 6 : difficulty === 'normal' ? 7 : 9;
+      difficulty === 'impossible' ? 5 : difficulty === 'hard' ? 6 : difficulty === 'normal' ? 8 : 12;
     const upgradeChance =
-      difficulty === 'impossible' ? 1.0 : difficulty === 'hard' ? 0.92 : difficulty === 'normal' ? 0.65 : 0.1;
+      difficulty === 'impossible' ? 1.0 : difficulty === 'hard' ? 0.92 : difficulty === 'normal' ? 0.5 : 0.06;
     const researchedCount = Object.values(aiPlayer.upgrades).reduce((a, c) => a + c, 0);
 
     const priorityOrder = [
@@ -1467,12 +1501,18 @@ export class AiController {
           continue;
         }
 
+        if (difficulty === 'easy' && (now < 65 || now < this.nextEasyProdAt)) continue;
+
         if (cb.tryQueueUnit(owner, b, pick)) {
           unitCounts.set(pick, (unitCounts.get(pick) ?? 0) + 1);
           queuedAny = true;
+          if (difficulty === 'easy') {
+            this.nextEasyProdAt = now + 14;
+            break;
+          }
         }
       }
-      if (!queuedAny) break;
+      if (!queuedAny || difficulty === 'easy') break;
     }
   }
 
@@ -1975,23 +2015,59 @@ export class AiController {
     nearBaseThreat: Unit | undefined,
     cb: AiEngineCallbacks
   ) {
+    const avoidSupplyLines = difficulty === 'easy' || difficulty === 'normal';
+    const isSupplyLineBuilding = (b: Building) => {
+      const bdef = BUILDING_DEFS[b.defId];
+      if (!bdef) return false;
+      if (bdef.isSupply && b.defId !== 'i_supply') return true;
+      return false;
+    };
     const hqsAndProd = enemyBuildings.filter(
       (b) =>
         !BUILDING_DEFS[b.defId]?.isWall &&
         !BUILDING_DEFS[b.defId]?.isGate &&
+        (!avoidSupplyLines || !isSupplyLineBuilding(b)) &&
         (BUILDING_DEFS[b.defId]?.isHq || (BUILDING_DEFS[b.defId]?.trains?.length ?? 0) > 0)
     );
-    const nonWalls = enemyBuildings.filter((b) => !BUILDING_DEFS[b.defId]?.isWall);
+    const nonWalls = enemyBuildings.filter(
+      (b) => !BUILDING_DEFS[b.defId]?.isWall && (!avoidSupplyLines || !isSupplyLineBuilding(b))
+    );
     const pool =
       (difficulty === 'hard' || difficulty === 'impossible') && hqsAndProd.length > 0
         ? hqsAndProd
+        : avoidSupplyLines && hqsAndProd.length > 0
+        ? hqsAndProd
         : nonWalls.length > 0
         ? nonWalls
-        : enemyBuildings;
+        : enemyBuildings.filter((b) => !avoidSupplyLines || !isSupplyLineBuilding(b));
     const sortedTargets = [...pool].sort(
       (a, b) => Math.hypot(a.x - mainHq.x, a.y - mainHq.y) - Math.hypot(b.x - mainHq.x, b.y - mainHq.y)
     );
-    const waveTarget = sortedTargets[0] ?? enemyUnits[0] ?? scoutTargets[0];
+    const enemyTargetUnits = avoidSupplyLines
+      ? enemyUnits.filter((eu) => !UNIT_DEFS[eu.defId]?.isWorker)
+      : enemyUnits;
+    const waveTarget = sortedTargets[0] ?? enemyTargetUnits[0] ?? scoutTargets[0];
+
+    // Keep Easy & Normal AI off enemy supply lines: peel units off workers onto real combat/building targets
+    if (avoidSupplyLines && enemyTargetUnits.length + sortedTargets.length > 0) {
+      const enemyWorkerIds = new Set(
+        enemyUnits.filter((eu) => UNIT_DEFS[eu.defId]?.isWorker).map((eu) => eu.id)
+      );
+      if (enemyWorkerIds.size > 0) {
+        for (const u of combatUnits) {
+          if (u.targetEntityId != null && enemyWorkerIds.has(u.targetEntityId)) {
+            const altUnit = [...enemyTargetUnits].sort(
+              (a, b) => Math.hypot(a.x - u.x, a.y - u.y) - Math.hypot(b.x - u.x, b.y - u.y)
+            )[0];
+            if (altUnit && Math.hypot(altUnit.x - u.x, altUnit.y - u.y) <= 280) {
+              cb.issueAttackTarget([u], altUnit.id);
+            } else if (waveTarget) {
+              cb.issueAttackMove([u], waveTarget.x, waveTarget.y);
+            }
+          }
+        }
+      }
+    }
 
     // Keep existing active wave pushing & tactically regrouping if outnumbered
     if (this.waveUnitIds.size > 0 && (difficulty === 'hard' || difficulty === 'impossible')) {
@@ -2020,6 +2096,10 @@ export class AiController {
       }
     }
 
+    // Minimum time before first attack wave so new players aren't rushed early
+    if (difficulty === 'easy' && now < 210) return;
+    if (difficulty === 'normal' && now < 95) return;
+
     if (nearBaseThreat && difficulty !== 'easy') return;
 
     // Smart wave sizing: cohesive early punch on Impossible (11 Insects / 8 Reptiles&Mammals), scaling into massive 20-30 charges
@@ -2035,7 +2115,7 @@ export class AiController {
           ? 11
           : 16
         : difficulty === 'easy'
-        ? 3
+        ? 4
         : difficulty === 'normal'
         ? 6
         : difficulty === 'hard'
@@ -2046,7 +2126,7 @@ export class AiController {
 
     const scaleBonus =
       difficulty === 'easy'
-        ? Math.min(3, this.waveCount)
+        ? Math.min(2, this.waveCount)
         : difficulty === 'normal'
         ? Math.min(5, this.waveCount * 2)
         : difficulty === 'hard'
@@ -2116,8 +2196,8 @@ export class AiController {
           : difficulty === 'hard'
           ? 22
           : difficulty === 'normal'
-          ? 34
-          : 46;
+          ? 48
+          : 85;
     }
   }
 

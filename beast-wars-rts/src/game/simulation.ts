@@ -136,10 +136,13 @@ export class GameSimulation {
   private nextEntityId = 1;
   private creepTimer = 0;
   private fogTimer = 0;
+  private aiSurrenderTimer = 0;
   private fogs = new Map<PlayerSlot, Uint8Array>();
+  private seenEnemyBuildings = new Map<PlayerSlot, Map<number, Building>>();
   private pendingEvents = new Map<PlayerSlot, SlotTransientEvents>();
   private alertCooldowns = new Map<string, number>();
   private creepDirtyFor = new Set<PlayerSlot>();
+  private unitStuckRetries = new Map<number, number>();
 
   private get mapTiles(): number {
     return this.map.mapTiles || MAP_TILES;
@@ -163,9 +166,11 @@ export class GameSimulation {
     this.aiControllers = [];
     this.humanSlots.clear();
     this.fogs.clear();
+    this.seenEnemyBuildings.clear();
     this.pendingEvents.clear();
     this.alertCooldowns.clear();
     this.creepDirtyFor.clear();
+    this.unitStuckRetries.clear();
 
     this.units = [];
     this.buildings = [];
@@ -176,6 +181,7 @@ export class GameSimulation {
     this.nextEntityId = 1;
     this.creepTimer = 0;
     this.fogTimer = 0;
+    this.aiSurrenderTimer = 0;
     this.winnerSlot = null;
     this.winnerTeam = null;
     this.matchEnded = false;
@@ -491,6 +497,7 @@ export class GameSimulation {
     if (!hq) return;
 
     const nearBerries = this.map.resources
+      .filter((r) => r.kind === 'berry')
       .slice()
       .sort((a, b) => Math.hypot(a.x - hq.x, a.y - hq.y) - Math.hypot(b.x - hq.x, b.y - hq.y));
     const localBerries = nearBerries.filter((r) => Math.hypot(r.x - hq.x, r.y - hq.y) <= 320);
@@ -621,11 +628,75 @@ export class GameSimulation {
       }
     }
 
+    if (!this.isSandbox && !this.isTutorial && !this.matchEnded && this.timeElapsed >= 75) {
+      this.aiSurrenderTimer -= dt;
+      if (this.aiSurrenderTimer <= 0) {
+        this.aiSurrenderTimer = 3.0;
+        for (const aiEntry of this.aiControllers) {
+          const aiPlayer = this.getPlayer(aiEntry.slot);
+          if (!aiPlayer || !aiPlayer.alive) continue;
+          let aiHqs = 0;
+          let aiBuildings = 0;
+          let aiProdBuildings = 0;
+          for (const b of this.buildings) {
+            if (b.owner !== aiEntry.slot || b.hp <= 0) continue;
+            const bdef = BUILDING_DEFS[b.defId];
+            aiBuildings += 1;
+            if (bdef?.isHq) aiHqs += 1;
+            if (bdef?.trains && bdef.trains.length > 0 && b.isComplete) aiProdBuildings += 1;
+          }
+          let aiWorkers = 0;
+          let aiCombatSupply = 0;
+          let enemyCombatSupply = 0;
+          let enemyWorkers = 0;
+          for (const u of this.units) {
+            if (u.hp <= 0) continue;
+            const udef = UNIT_DEFS[u.defId];
+            if (!udef) continue;
+            if (u.owner === aiEntry.slot) {
+              if (udef.isWorker) aiWorkers += 1;
+              else aiCombatSupply += Math.max(1, udef.supplyCost ?? 1);
+            } else if (!this.areAllies(aiEntry.slot, u.owner)) {
+              if (udef.isWorker) enemyWorkers += 1;
+              else enemyCombatSupply += Math.max(1, udef.supplyCost ?? 1);
+            }
+          }
+          const enemyThreat = enemyCombatSupply + enemyWorkers * 0.5;
+          const noEconomyOrHq =
+            aiHqs === 0 && aiWorkers === 0 && aiPlayer.minerals < 100 && aiCombatSupply <= 4 && enemyThreat >= 4;
+          const crushedRemnant =
+            aiHqs === 0 && aiBuildings <= 2 && aiWorkers <= 1 && aiPlayer.minerals < 150 && aiCombatSupply <= 2 && enemyThreat >= 10;
+          const hopelessLoss =
+            aiBuildings <= 1 && aiProdBuildings === 0 && aiWorkers === 0 && aiCombatSupply <= 2 && enemyThreat >= 8;
+          const completelyDefeated =
+            aiBuildings === 0 && aiCombatSupply === 0 && aiWorkers === 0;
+          if (noEconomyOrHq || crushedRemnant || hopelessLoss || completelyDefeated) {
+            aiPlayer.alive = false;
+            aiPlayer.surrendered = true;
+            for (const other of this.players) {
+              if (other.id !== aiEntry.slot && other.alive && this.humanSlots.has(other.id)) {
+                this.pushAlert(other.id, `Player ${aiEntry.slot + 1} has surrendered!`);
+              }
+            }
+            this.checkWinLoss();
+            if (this.matchEnded) break;
+          }
+        }
+      }
+    }
+
     for (const aiEntry of this.aiControllers) {
       if (this.isTutorial) continue;
       const aiPlayer = this.getPlayer(aiEntry.slot);
       if (!aiPlayer || !aiPlayer.alive) continue;
-      aiEntry.ctrl.update(dt, aiEntry.difficulty, aiPlayer, this.units, this.buildings, this.map.resources, {
+      aiEntry.ctrl.update(
+        dt,
+        aiEntry.difficulty,
+        aiPlayer,
+        this.units,
+        this.buildings,
+        this.map.resources.filter((r) => r.kind === 'berry'),
+        {
         mapTiles: this.mapTiles,
         timeElapsed: this.timeElapsed,
         fog: this.fogs.get(aiEntry.slot),
@@ -837,31 +908,36 @@ export class GameSimulation {
         spikeRegenTimer: u.defId === 'm_porcupine' ? Math.round((u.spikeRegenTimer ?? 0) * 10) / 10 : undefined,
         sprayAnimTimer: (u.sprayAnimTimer ?? 0) > 0 ? Math.round((u.sprayAnimTimer ?? 0) * 100) / 100 : 0,
         roarAnimTimer: (u.roarAnimTimer ?? 0) > 0 ? Math.round((u.roarAnimTimer ?? 0) * 100) / 100 : 0,
+        attackWindupTimer: (u.attackWindupTimer ?? 0) > 0 ? Math.round((u.attackWindupTimer ?? 0) * 100) / 100 : 0,
       });
     }
 
     const visibleBuildings: Building[] = [];
+    const seenMap = this.getOrCreateSeenEnemyBuildings(slot);
     for (const b of this.buildings) {
       const bdef = BUILDING_DEFS[b.defId];
-      if (!this.areAllies(slot, b.owner)) {
-        let seen = false;
-        for (let dy = 0; dy < bdef.tileHeight && !seen; dy++) {
-          for (let dx = 0; dx < bdef.tileWidth; dx++) {
-            const idx = (b.ty + dy) * this.mapTiles + (b.tx + dx);
-            if (fog[idx] > 0) {
-              seen = true;
-              break;
-            }
-          }
-        }
-        if (!seen) continue;
+      if (this.isSandbox || this.areAllies(slot, b.owner)) {
+        visibleBuildings.push({
+          ...b,
+          workerCount: bdef.isHq && b.isComplete ? this.getHqWorkerCount(b.id) : undefined,
+          queue: b.owner === slot ? b.queue.map((q) => ({ ...q })) : [],
+          upgradeQueue: b.owner === slot ? b.upgradeQueue.map((q) => ({ ...q })) : [],
+        });
+      } else if (this.isBuildingVisibleInFog(b, fog)) {
+        visibleBuildings.push({
+          ...b,
+          workerCount: undefined,
+          queue: [],
+          upgradeQueue: [],
+        });
       }
-      visibleBuildings.push({
-        ...b,
-        workerCount: bdef.isHq && b.isComplete ? this.getHqWorkerCount(b.id) : undefined,
-        queue: b.owner === slot ? b.queue.map((q) => ({ ...q })) : [],
-        upgradeQueue: b.owner === slot ? b.upgradeQueue.map((q) => ({ ...q })) : [],
-      });
+    }
+    if (!this.isSandbox) {
+      for (const snap of seenMap.values()) {
+        if (!visibleBuildings.some((vb) => vb.id === snap.id)) {
+          visibleBuildings.push(snap);
+        }
+      }
     }
 
     const visibleProjectiles = this.projectiles.filter(
@@ -3616,12 +3692,14 @@ export class GameSimulation {
 
       if (b.upgradeQueue.length > 0) {
         const speedMult = (this.testMode && b.owner === 0) || this.isSandbox ? 1000 : 1.0;
-        b.upgradeQueue[0].remainingTime -= dt * speedMult;
+        const head = b.upgradeQueue[0];
+        head.remainingTime -= dt * speedMult;
         while (b.upgradeQueue.length > 0 && b.upgradeQueue[0].remainingTime <= 0) {
           const item = b.upgradeQueue.shift()!;
+          const upgDef = UPGRADE_DEFS[item.defId];
           ownerPlayer.upgrades[item.defId] = (ownerPlayer.upgrades[item.defId] ?? 0) + 1;
           this.applyUpgradeRetroactively(b.owner, item.defId);
-          this.pushAlert(this.isSandbox ? 0 : b.owner, `${UPGRADE_DEFS[item.defId].name} Complete!`);
+          this.pushAlert(this.isSandbox ? 0 : b.owner, `${upgDef.name} Complete!`);
           this.pushSoundForSlot(this.isSandbox ? 0 : b.owner, { kind: 'researchComplete', race: b.race });
           if (b.upgradeQueue.length > 0 && ((this.testMode && b.owner === 0) || this.isSandbox)) {
             b.upgradeQueue[0].remainingTime = 0;
@@ -4203,7 +4281,10 @@ export class GameSimulation {
                 false,
                 u.id,
                 u.defId,
-                slowFactor
+                slowFactor,
+                false,
+                0,
+                style === 'dung'
               );
               this.pushSpatialSound(sightPost.x, sightPost.y, { kind: 'unitAttack', defId: u.defId, style, race: u.race });
             }
@@ -4466,6 +4547,27 @@ export class GameSimulation {
         u.vx = 0;
         u.vy = 0;
         continue;
+      }
+
+      if ((u.attackWindupTimer ?? 0) > 0) {
+        if (
+          u.hp <= 0 ||
+          u.cloakTimer > 0 ||
+          (u.disabledTimer ?? 0) > 0 ||
+          (u.stunTimer ?? 0) > 0 ||
+          u.transportId != null
+        ) {
+          u.attackWindupTimer = 0;
+          u.windupTargetId = null;
+        } else {
+          u.vx = 0;
+          u.vy = 0;
+          u.attackWindupTimer = Math.max(0, (u.attackWindupTimer ?? 0) - dt);
+          if (u.attackWindupTimer === 0 && u.defId === 'r_devil') {
+            this.fireHornedLizardBloodJets(u, def);
+          }
+          continue;
+        }
       }
 
       if (def.isCharge) {
@@ -6389,7 +6491,6 @@ export class GameSimulation {
         if (localBerry) {
           this.assignHarvest(u, localBerry, hq.id);
         } else {
-          // Berry bushes ran out at this HQ: migrate worker to closest available HQ that still has open bushes
           const candidateHqs = this.buildings
             .filter(
               (b) =>
@@ -6430,6 +6531,7 @@ export class GameSimulation {
         return;
       }
 
+      if (!res) return;
       const half = TILE_SIZE * 0.5;
       const edge = this.closestPointOnRect(res.x - half, res.y - half, res.x + half, res.y + half, u.x, u.y);
       if (edge.dist > 24) {
@@ -6449,18 +6551,17 @@ export class GameSimulation {
           this.pushParticleAt(res.x, res.y, {
             x: res.x + (Math.random() - 0.5) * 14,
             y: res.y + (Math.random() - 0.5) * 14,
-            vx: (Math.random() - 0.5) * 20,
+            vx: (Math.random() - 0.5) * 24,
             vy: -18,
             size: 2,
             color: res.isSuperBerry ? '#fbbf24' : '#f43f5e',
             alpha: 1,
-            life: 0.3,
-            maxLife: 0.3,
+            life: 0.34,
+            maxLife: 0.34,
             kind: 'spark',
           });
         }
-        const reqHarvestTime = res.harvestTime ?? 1.35;
-        if (u.harvestTimer >= reqHarvestTime) {
+        if (u.harvestTimer >= (res.harvestTime ?? 1.35)) {
           u.harvestTimer = 0;
           const cap = Math.round((def.carryCapacity ?? 8) * (res.carryMultiplier ?? 1));
           const amount = res.isUnlimited ? cap : Math.min(cap, res.amount);
@@ -6559,8 +6660,20 @@ export class GameSimulation {
     if (this.isTortoiseSiegeLocked(u) || this.isMoleBurrowingLocked(u)) return;
     if (u.defId === 'm_skunk' && (u.sprayAnimTimer ?? 0) > 0) return;
     if (u.defId === 'm_porcupine' && (u.spikes ?? 16) <= 0) return;
+    if ((u.attackWindupTimer ?? 0) > 0) return;
     u.facing = Math.atan2(target.y - u.y, target.x - u.x);
     if (u.attackTimer > 0) return;
+    if (u.defId === 'r_devil' && def.windupTime && def.windupTime > 0) {
+      u.lastCombatAt = this.timeElapsed;
+      u.attackTimer = atkCooldown;
+      u.attackWindupTimer = def.windupTime;
+      u.windupTargetId = target.id;
+      u.windupTargetX = target.x;
+      u.windupTargetY = target.y;
+      u.vx = 0;
+      u.vy = 0;
+      return;
+    }
     u.lastCombatAt = this.timeElapsed;
     u.attackTimer = atkCooldown;
     const targetUnitObj = target.kind === 'unit' ? this.units.find((eu) => eu.id === target.id) : null;
@@ -6862,7 +6975,8 @@ export class GameSimulation {
         u.defId,
         slowFactor,
         isExplicitSelfTarget,
-        startLift
+        startLift,
+        def.projectileStyle === 'dung'
       );
       this.pushSpatialSound(u.x, u.y, { kind: 'unitAttack', defId: u.defId, style: def.projectileStyle, race: u.race });
     } else if (def.isCleave) {
@@ -7005,6 +7119,136 @@ export class GameSimulation {
           : 'melee';
       this.pushSpatialSound(u.x, u.y, { kind: 'unitAttack', defId: u.defId, style: atkStyle, race: u.race });
     }
+  }
+
+  private fireHornedLizardBloodJets(u: Unit, def: UnitDef) {
+    if (u.hp <= 0 || u.cloakTimer > 0 || (u.disabledTimer ?? 0) > 0 || (u.stunTimer ?? 0) > 0) return;
+    const ownerPlayer = this.getPlayer(u.owner);
+    const pUpgrades = ownerPlayer?.upgrades ?? {};
+    const hasHemotoxic = (pUpgrades['r_barbs'] ?? 0) > 0;
+    const disableDur = hasHemotoxic ? 0.3 : 0;
+
+    // Aim at live target if still valid, otherwise last windup spot
+    const liveTarget = u.windupTargetId ? this.getEntityById(u.windupTargetId) : null;
+    const aimX = liveTarget ? liveTarget.x : (u.windupTargetX ?? u.x + Math.cos(u.facing) * 140);
+    const aimY = liveTarget ? liveTarget.y : (u.windupTargetY ?? u.y + Math.sin(u.facing) * 140);
+    u.windupTargetId = null;
+
+    const baseAng = Math.atan2(aimY - u.y, aimX - u.x);
+    u.facing = baseAng;
+
+    let dmg = def.attackDamage;
+    if (u.roarBuffTimer > 0) dmg = Math.round(dmg * 1.25);
+    const vetMult = this.getVeteranDamageMultiplier(u);
+    if (vetMult > 1) dmg = Math.round(dmg * vetMult);
+
+    // Self-HP cost per volley (bypasses shield, never kills itself directly below 1 HP)
+    const hpCost = def.selfHpCost ?? 14;
+    if (hpCost > 0 && u.hp > 1) {
+      const actualCost = Math.min(hpCost, Math.max(0, u.hp - 1));
+      u.hp = Math.max(1, u.hp - actualCost);
+      if (actualCost > 0) {
+        this.pushFloatingText({
+          x: u.x,
+          y: u.y - 16,
+          text: `-${Math.round(actualCost)}`,
+          color: '#fb7185',
+          life: 0.55,
+          maxLife: 0.55,
+        });
+      }
+    }
+
+    const fwdX = Math.cos(baseAng);
+    const fwdY = Math.sin(baseAng);
+    const perpX = -fwdY;
+    const perpY = fwdX;
+    const jetRange = Math.max(this.getUnitAttackRange(u, def) + 28, 188);
+
+    // Alternate which eye locks onto the primary target; the other fires off at a separate non-homing angle across crowds
+    const aimedEyeSign: -1 | 1 = u.bloodAimEye === 1 ? -1 : 1;
+    u.bloodAimEye = aimedEyeSign;
+    const wildEyeSign: -1 | 1 = aimedEyeSign === 1 ? -1 : 1;
+    const wildSpread = wildEyeSign * (0.28 + Math.random() * 0.24);
+    const eyes: Array<{ sign: -1 | 1; ang: number }> = [
+      { sign: aimedEyeSign, ang: baseAng },
+      { sign: wildEyeSign, ang: baseAng + wildSpread },
+    ];
+
+    for (const eye of eyes) {
+      const sx = u.x + fwdX * 9.5 + perpX * eye.sign * 3.8;
+      const sy = u.y + fwdY * 9.5 + perpY * eye.sign * 3.8;
+      const ex = sx + Math.cos(eye.ang) * jetRange;
+      const ey = sy + Math.sin(eye.ang) * jetRange;
+      this.spawnProjectile(
+        u.owner,
+        'blood',
+        sx,
+        sy,
+        0,
+        ex,
+        ey,
+        dmg,
+        1.0,
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        u.id,
+        u.defId,
+        0.55,
+        false,
+        7,
+        true
+      );
+      const proj = this.projectiles[this.projectiles.length - 1];
+      if (proj) {
+        proj.piercing = true;
+        proj.hitUnitIds = [];
+        proj.hitBuildingIds = [];
+        proj.disableDuration = disableDur > 0 ? disableDur : undefined;
+        proj.upgraded = hasHemotoxic || undefined;
+      }
+
+      // Pressurized eye burst droplets
+      for (let k = 0; k < 5; k++) {
+        const spAng = eye.ang + (Math.random() - 0.5) * 0.45;
+        const spd = 75 + Math.random() * 75;
+        this.pushParticleAt(sx, sy, {
+          x: sx,
+          y: sy,
+          vx: Math.cos(spAng) * spd,
+          vy: Math.sin(spAng) * spd - 8,
+          size: k % 2 === 0 ? 2.8 : 2.0,
+          color: k % 3 === 0 ? '#b91c1c' : k % 2 === 0 ? '#881313' : '#450a0a',
+          alpha: 0.95,
+          life: 0.24,
+          maxLife: 0.24,
+          kind: 'spark',
+        });
+      }
+    }
+
+    u.attackAnimDuration = 0.36;
+    u.attackAnimTimer = 0.36;
+    u.attackTargetX = u.x + fwdX * 36;
+    u.attackTargetY = u.y + fwdY * 36;
+    this.pushParticleAt(u.x + fwdX * 10, u.y + fwdY * 10, {
+      x: u.x + fwdX * 10,
+      y: u.y + fwdY * 10,
+      vx: 0,
+      vy: 0,
+      size: 16,
+      color: hasHemotoxic ? '#fb7185' : '#dc2626',
+      alpha: 0.85,
+      life: 0.2,
+      maxLife: 0.2,
+      kind: 'ring',
+    });
+    this.triggerShakeAt(u.x, u.y, 0.08, 1.4);
+    this.pushSpatialSound(u.x, u.y, { kind: 'unitAttack', defId: u.defId, style: 'blood', race: u.race });
   }
 
   private isUnitAirborne(u: Unit, def?: UnitDef): boolean {
@@ -7159,21 +7403,30 @@ export class GameSimulation {
       u.stuckCheckX = u.x;
       u.stuckCheckY = u.y;
       u.stuckTimer = 0;
+      this.unitStuckRetries.delete(u.id);
     }
 
     const canSwim = Boolean(def.isSwimmer);
     const rockOnly = this.isDracoPerchedOnRock(u);
     const minGateWidth = getRequiredGateWidth(def.size);
     const seamPathSize = u.defId === 'r_croc' ? 15 : def.size;
-    u.pathTimer -= dt;
-    if (u.path.length === 0 || u.pathTimer <= 0) {
-      const res = findTilePathEx(
+
+    // Force immediate repath if the upcoming waypoint tile became blocked (e.g. newly built wall/building)
+    if (
+      u.path.length > 0 &&
+      this.isTileBlockedAtWorld(u.path[0].x, u.path[0].y, canSwim, rockOnly, u.owner, minGateWidth)
+    ) {
+      u.pathTimer = 0;
+    }
+
+    const computePath = () =>
+      findTilePathEx(
         this.map,
         u.x,
         u.y,
         gx,
         gy,
-        1000,
+        4500,
         canSwim,
         rockOnly,
         u.owner,
@@ -7181,50 +7434,101 @@ export class GameSimulation {
         seamPathSize,
         (a, b) => this.areAllies(a, b)
       );
+
+    u.pathTimer -= dt;
+    if (u.path.length === 0 || u.pathTimer <= 0) {
+      const res = computePath();
       if (res.path.length === 0 && !res.reachedGoal) {
         u.path = [];
         u.vx = 0;
         u.vy = 0;
+        this.unitStuckRetries.delete(u.id);
         return false;
       }
-      if (!res.reachedGoal && res.path.length === 1 && Math.hypot(res.path[0].x - u.x, res.path[0].y - u.y) < 12) {
+      if (!res.reachedGoal && res.path.length === 1 && Math.hypot(res.path[0].x - u.x, res.path[0].y - u.y) < 10) {
         u.path = [];
         u.vx = 0;
         u.vy = 0;
+        this.unitStuckRetries.delete(u.id);
         return false;
       }
       u.path = res.path;
-      u.pathTimer = 0.65;
+      u.pathTimer = 1.1;
     }
 
-    const wp = u.path[0];
+    // Advance cleanly through reached waypoints so units don't hesitate or orbit tile centers
     const isFinalBlockedApproach =
       u.path.length === 1 && this.isTileBlockedAtWorld(gx, gy, canSwim, rockOnly, u.owner, minGateWidth);
-    if (wp && Math.hypot(wp.x - u.x, wp.y - u.y) < (isFinalBlockedApproach ? 5 : 14)) {
-      u.path.shift();
+    while (u.path.length > 0) {
+      const wp = u.path[0];
+      const thresh = u.path.length === 1 && isFinalBlockedApproach ? 6 : u.path.length > 1 ? 20 : 12;
+      if (Math.hypot(wp.x - u.x, wp.y - u.y) < thresh) {
+        u.path.shift();
+      } else {
+        break;
+      }
     }
     if (u.path.length === 0 && this.isTileBlockedAtWorld(gx, gy, canSwim, rockOnly, u.owner, minGateWidth)) {
       u.vx = 0;
       u.vy = 0;
+      this.unitStuckRetries.delete(u.id);
       return false;
     }
 
     const nextWp = u.path[0] ?? { x: gx, y: gy };
-    this.stepMoveToward(u, nextWp.x, nextWp.y, speed, dt);
+    const stepMoved = this.stepMoveToward(u, nextWp.x, nextWp.y, speed, dt);
 
     u.stuckTimer = (u.stuckTimer ?? 0) + dt;
-    if (u.stuckTimer >= 0.7) {
+    if (u.stuckTimer >= 0.45 || !stepMoved) {
       const moved = Math.hypot(u.x - (u.stuckCheckX ?? u.x), u.y - (u.stuckCheckY ?? u.y));
-      if (moved < 4) {
-        u.vx = 0;
-        u.vy = 0;
-        u.path = [];
+      if (moved < (stepMoved ? 6 : 2.5)) {
+        const retries = (this.unitStuckRetries.get(u.id) ?? 0) + 1;
+        if (retries >= 5) {
+          u.vx = 0;
+          u.vy = 0;
+          u.path = [];
+          u.stuckTimer = 0;
+          this.unitStuckRetries.delete(u.id);
+          return false;
+        }
+        this.unitStuckRetries.set(u.id, retries);
         u.stuckTimer = 0;
-        return false;
+        u.stuckCheckX = u.x;
+        u.stuckCheckY = u.y;
+        // Try a fresh full A* path AND nudge perpendicularly around corners/crowds
+        const fresh = computePath();
+        if (fresh.path.length > 0) {
+          u.path = fresh.path;
+          u.pathTimer = 0.85;
+        } else {
+          u.path = [];
+          u.pathTimer = 0.25;
+        }
+        const toTarget = u.path[0] ?? { x: gx, y: gy };
+        const baseAng = Math.atan2(toTarget.y - u.y, toTarget.x - u.x);
+        const sideSign = (u.id + retries) % 2 === 0 ? 1 : -1;
+        const nudgeDist = Math.max(speed * dt * 1.4, 8);
+        for (const deg of [55, 85, 115]) {
+          const ang = baseAng + sideSign * ((deg * Math.PI) / 180);
+          const tx = u.x + Math.cos(ang) * nudgeDist;
+          const ty = u.y + Math.sin(ang) * nudgeDist;
+          if (!this.isPositionBlockedForSize(tx, ty, def.size, canSwim, rockOnly, u.owner, minGateWidth, u.defId)) {
+            u.x = tx;
+            u.y = ty;
+            u.facing = ang;
+            break;
+          }
+        }
+        return true;
       }
-      u.stuckCheckX = u.x;
-      u.stuckCheckY = u.y;
-      u.stuckTimer = 0;
+      if (moved >= 10) {
+        this.unitStuckRetries.delete(u.id);
+      }
+      if (u.stuckTimer >= 0.45) {
+        u.stuckCheckX = u.x;
+        u.stuckCheckY = u.y;
+        u.stuckTimer = 0;
+      }
     }
     return true;
   }
@@ -7320,6 +7624,32 @@ export class GameSimulation {
       u.y = ny;
     } else if (!this.isTileBlockedAtWorld(u.x, ny, canSwim, rockOnly, u.owner, minGateWidth)) {
       u.y = ny;
+    }
+
+    // Angled corner-sliding steering probes when axis-aligned slide is blocked by a stump, rock, or building corner
+    let movedSoFar = Math.hypot(u.x - prevX, u.y - prevY);
+    const stepLen = speed * dt;
+    if (dt > 0 && movedSoFar < stepLen * 0.35) {
+      const baseAng = Math.atan2(dy, dx);
+      const preferSign = u.id % 2 === 0 ? 1 : -1;
+      for (const deg of [35, 65, 95]) {
+        let slipped = false;
+        for (const s of [preferSign, -preferSign]) {
+          const ang = baseAng + s * ((deg * Math.PI) / 180);
+          const sx = prevX + Math.cos(ang) * stepLen;
+          const sy = prevY + Math.sin(ang) * stepLen;
+          if (!this.isPositionBlockedForSize(sx, sy, def.size, canSwim, rockOnly, u.owner, minGateWidth, u.defId)) {
+            u.x = sx;
+            u.y = sy;
+            u.facing = ang;
+            u.vx = Math.cos(ang) * speed;
+            u.vy = Math.sin(ang) * speed;
+            slipped = true;
+            break;
+          }
+        }
+        if (slipped) break;
+      }
     }
 
     this.resolveUnitObstacles(u, def);
@@ -7696,16 +8026,24 @@ export class GameSimulation {
         target &&
         target.kind === 'unit' &&
         !p.lineCrush &&
+        !p.piercing &&
         !p.groundTargeted &&
         !targetStealthed &&
         p.attackerDefId !== 'r_turret' &&
-        p.style !== 'orb'
+        p.style !== 'orb' &&
+        p.style !== 'dung'
       ) {
         p.targetX = target.x;
         p.targetY = target.y;
       }
       const totalDist = Math.max(1, Math.hypot(p.targetX - p.startX, p.targetY - p.startY));
-      p.progress += p.flightTime && p.flightTime > 0 ? dt / p.flightTime : (p.speed * dt) / totalDist;
+      if (p.style === 'blood') {
+        // Blood squirt shoots out fast and visibly slows down as gravity pulls it to the ground
+        const decel = Math.max(0.28, 1.42 - p.progress * 1.16);
+        p.progress += (p.speed * decel * dt) / totalDist;
+      } else {
+        p.progress += p.flightTime && p.flightTime > 0 ? dt / p.flightTime : (p.speed * dt) / totalDist;
+      }
 
       if (p.attackerDefId === 'm_porcupine_burst') {
         const nextProgress = Math.min(1, p.progress);
@@ -7809,7 +8147,7 @@ export class GameSimulation {
           }
           continue;
         }
-      } else if (!p.lineCrush) {
+      } else if (!p.lineCrush && !p.piercing) {
         const isLobberProj =
           p.style === 'orb' || p.style === 'dung' || p.style === 'stink' || p.style === 'boulder' || Boolean(p.isBigWeb);
         const isFlyerProj = Boolean(p.attackerDefId && UNIT_DEFS[p.attackerDefId]?.isFlyer);
@@ -8023,6 +8361,206 @@ export class GameSimulation {
         if (logBlocked) continue;
       }
 
+      if (p.piercing) {
+        const nextProgress = Math.min(1, p.progress);
+        const nextX = p.startX + (p.targetX - p.startX) * nextProgress;
+        const nextY = p.startY + (p.targetY - p.startY) * nextProgress;
+        const segDx = nextX - p.x;
+        const segDy = nextY - p.y;
+        const segLen = Math.hypot(segDx, segDy);
+        const segLenSq = segDx * segDx + segDy * segDy;
+        let rockBlocked = false;
+        let blockX = nextX;
+        let blockY = nextY;
+
+        const rSteps = Math.max(1, Math.ceil(segLen / 8));
+        for (let s = 1; s <= rSteps; s++) {
+          const frac = s / rSteps;
+          const rx = p.x + segDx * frac;
+          const ry = p.y + segDy * frac;
+          const rtx = Math.floor(rx / TILE_SIZE);
+          const rty = Math.floor(ry / TILE_SIZE);
+          if (
+            rtx >= 0 &&
+            rty >= 0 &&
+            rtx < this.mapTiles &&
+            rty < this.mapTiles &&
+            this.map.tiles[rty * this.mapTiles + rtx] === 2
+          ) {
+            rockBlocked = true;
+            blockX = rx;
+            blockY = ry;
+            break;
+          }
+        }
+
+        const endX = rockBlocked ? blockX : nextX;
+        const endY = rockBlocked ? blockY : nextY;
+        const hitSegDx = endX - p.x;
+        const hitSegDy = endY - p.y;
+        const hitSegLenSq = hitSegDx * hitSegDx + hitSegDy * hitSegDy;
+        if (!p.hitUnitIds) p.hitUnitIds = [];
+        if (!p.hitBuildingIds) p.hitBuildingIds = [];
+
+        for (const eu of [...this.units]) {
+          if (
+            this.areAllies(eu.owner, p.owner) ||
+            eu.hp <= 0 ||
+            eu.cloakTimer > 0 ||
+            eu.isBurrowed ||
+            eu.transportId != null ||
+            p.hitUnitIds.includes(eu.id)
+          ) {
+            continue;
+          }
+          const r = UNIT_DEFS[eu.defId].size + 7;
+          const tProj =
+            hitSegLenSq > 0.0001
+              ? Math.max(0, Math.min(1, ((eu.x - p.x) * hitSegDx + (eu.y - p.y) * hitSegDy) / hitSegLenSq))
+              : 0;
+          const cx = p.x + hitSegDx * tProj;
+          const cy = p.y + hitSegDy * tProj;
+          if (Math.hypot(eu.x - cx, eu.y - cy) <= r) {
+            p.hitUnitIds.push(eu.id);
+            const tent = this.findProtectingSilkTentForUnit(eu, p.startX, p.startY);
+            if (tent) {
+              if (!p.hitBuildingIds.includes(tent.id)) {
+                p.hitBuildingIds.push(tent.id);
+                this.applyDamageToEntity(tent.id, p.damage, 0, 0, p.owner, p.attackerEntityId, false);
+              }
+            } else {
+              this.applyDamageToEntity(eu.id, p.damage, 0, 0, p.owner, p.attackerEntityId, false);
+              if (p.disableDuration && p.disableDuration > 0 && eu.hp > 0) {
+                eu.disabledTimer = Math.max(eu.disabledTimer ?? 0, p.disableDuration);
+              }
+            }
+            for (let k = 0; k < 4; k++) {
+              this.pushParticleAt(cx, cy, {
+                x: cx,
+                y: cy,
+                vx: (Math.random() - 0.5) * 95,
+                vy: (Math.random() - 0.5) * 95 - 10,
+                size: k % 2 === 0 ? 3.0 : 2.1,
+                color: k % 3 === 0 ? '#fda4af' : k % 2 === 0 ? '#dc2626' : '#7f1d1d',
+                alpha: 0.95,
+                life: 0.26,
+                maxLife: 0.26,
+                kind: 'spark',
+              });
+            }
+          }
+        }
+
+        for (const eb of [...this.buildings]) {
+          if (this.areAllies(eb.owner, p.owner) || eb.hp <= 0 || p.hitBuildingIds.includes(eb.id)) continue;
+          const edge = this.closestPointOnBuilding(eb, endX, endY);
+          if (edge.dist <= 9) {
+            p.hitBuildingIds.push(eb.id);
+            this.applyDamageToEntity(eb.id, p.damage * p.buildingMult, 0, 0, p.owner, p.attackerEntityId, false);
+            for (let k = 0; k < 4; k++) {
+              this.pushParticleAt(edge.px, edge.py, {
+                x: edge.px,
+                y: edge.py,
+                vx: (Math.random() - 0.5) * 75,
+                vy: -14 - Math.random() * 28,
+                size: 2.5,
+                color: k % 2 === 0 ? '#dc2626' : '#7f1d1d',
+                alpha: 0.92,
+                life: 0.24,
+                maxLife: 0.24,
+                kind: 'spark',
+              });
+            }
+          }
+        }
+
+        for (const obs of [...(this.map.obstacles ?? [])]) {
+          if (obs.hp <= 0 || p.hitBuildingIds.includes(obs.id)) continue;
+          const edge = this.closestPointOnObstacle(obs, endX, endY);
+          if (edge.dist <= 9) {
+            p.hitBuildingIds.push(obs.id);
+            this.applyDamageToEntity(obs.id, p.damage * p.buildingMult, 0, 0, p.owner, p.attackerEntityId, false);
+          }
+        }
+
+        if (rockBlocked) {
+          this.scorches.push({
+            x: blockX,
+            y: blockY,
+            radius: 8 + Math.round(Math.random() * 2),
+            life: 4.5,
+            maxLife: 4.5,
+            kind: 'dark_crimson_splatter',
+            seed: Math.floor(Math.random() * 2147483646) + 1,
+          });
+          for (let k = 0; k < 6; k++) {
+            this.pushParticleAt(blockX, blockY, {
+              x: blockX,
+              y: blockY,
+              vx: (Math.random() - 0.5) * 75,
+              vy: (Math.random() - 0.5) * 75 - 10,
+              size: 2.0 + Math.random() * 1.4,
+              color: k % 3 === 0 ? '#450a0a' : k % 2 === 0 ? '#991b1b' : '#7f1d1d',
+              alpha: 0.92,
+              life: 0.28,
+              maxLife: 0.28,
+              kind: 'blood',
+            });
+          }
+          continue;
+        }
+
+        if (p.progress >= 1) {
+          // Leave a dark crimson splatter matching reptile death blood where the shot lands
+          this.scorches.push({
+            x: endX,
+            y: endY,
+            radius: 9 + Math.round(Math.random() * 3),
+            life: 5.5,
+            maxLife: 5.5,
+            kind: 'dark_crimson_splatter',
+            seed: Math.floor(Math.random() * 2147483646) + 1,
+          });
+          for (let k = 0; k < 7; k++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 18 + Math.random() * 44;
+            this.pushParticleAt(endX, endY, {
+              x: endX,
+              y: endY,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd * 0.75 - 8,
+              size: 1.9 + Math.random() * 1.6,
+              color: k % 4 === 0 ? '#450a0a' : k % 3 === 0 ? '#b91c1c' : k % 2 === 0 ? '#991b1b' : '#7f1d1d',
+              alpha: 0.92,
+              life: 0.28 + Math.random() * 0.14,
+              maxLife: 0.42,
+              kind: 'blood',
+            });
+          }
+          continue;
+        }
+
+        p.x = nextX;
+        p.y = nextY;
+        if (Math.random() < 0.7) {
+          const arcY = p.y - (p.startLift ?? 0) * (1 - p.progress) - Math.sin(p.progress * Math.PI) * 14;
+          this.pushParticleAt(p.x, p.y, {
+            x: p.x + (Math.random() - 0.5) * 6,
+            y: arcY + (Math.random() - 0.5) * 4,
+            vx: (Math.random() - 0.5) * 26,
+            vy: 14 + Math.random() * 24,
+            size: 1.8 + Math.random() * 1.5,
+            color: Math.random() < 0.35 ? '#450a0a' : Math.random() < 0.65 ? '#881313' : '#7f1d1d',
+            alpha: 0.9,
+            life: 0.24 + Math.random() * 0.14,
+            maxLife: 0.38,
+            kind: 'blood',
+          });
+        }
+        remaining.push(p);
+        continue;
+      }
+
         if (p.progress >= 1) {
           const isLightSlow = (p.slowFactor ?? 0.55) > 0.6;
           const slowDuration = p.slowOnHit ? (isLightSlow ? 2.2 : 3.0) : 0;
@@ -8164,7 +8702,7 @@ export class GameSimulation {
               p.hitBuildingIds,
               p.attackerDefId === 'm_turret',
               undefined,
-              p.targetId,
+              p.style === 'dung' ? undefined : p.targetId,
               { x: p.startX, y: p.startY },
               p.allowSelfTarget ? p.targetId : undefined
             );
@@ -8195,7 +8733,7 @@ export class GameSimulation {
                   buildingMult: 1,
                   poisonDps: 0,
                   poisonDuration: 0,
-                  splashRadius: 28,
+                  splashRadius: 22,
                   slowOnHit: false,
                   scatterOnHit: false,
                   lineCrush: false,
@@ -8257,6 +8795,35 @@ export class GameSimulation {
                 seed: Math.floor(Math.random() * 2147483646) + 1,
               });
               this.pushSpatialSound(p.targetX, p.targetY, { kind: 'explosion', heavy: false });
+            } else if (p.style === 'dung') {
+              const isPiece = p.attackerDefId === 'i_beetle_splatter';
+              const splatLife = isPiece ? 4.5 : 6.5;
+              this.scorches.push({
+                x: p.targetX,
+                y: p.targetY,
+                radius: Math.max(9, Math.round(p.splashRadius * (isPiece ? 0.56 : 0.64))),
+                life: splatLife,
+                maxLife: splatLife,
+                kind: 'dung_splatter',
+                seed: Math.floor(Math.random() * 2147483646) + 1,
+              });
+              const clumpCount = isPiece ? 5 : 11;
+              for (let k = 0; k < clumpCount; k++) {
+                const ang = (k / clumpCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+                const spd = (isPiece ? 34 : 48) + Math.random() * (isPiece ? 44 : 68);
+                this.pushParticleAt(p.targetX, p.targetY, {
+                  x: p.targetX + Math.cos(ang) * 4,
+                  y: p.targetY + Math.sin(ang) * 4,
+                  vx: Math.cos(ang) * spd,
+                  vy: Math.sin(ang) * spd * 0.78 - (14 + Math.random() * 18),
+                  size: isPiece ? 2.1 + Math.random() * 1.4 : 2.6 + Math.random() * 2.0,
+                  color: k % 3 === 0 ? '#a16207' : k % 2 === 0 ? '#713f12' : '#4c2c06',
+                  alpha: 0.95,
+                  life: 0.3 + Math.random() * 0.16,
+                  maxLife: 0.46,
+                  kind: 'blood',
+                });
+              }
             } else if (p.style === 'boulder') {
               this.scorches.push({ x: p.targetX, y: p.targetY, radius: 15, life: 10, maxLife: 10 });
               this.pushParticleAt(p.targetX, p.targetY, {
@@ -9421,7 +9988,7 @@ export class GameSimulation {
     const hqCy = (ty + def.tileHeight * 0.5) * TILE_SIZE;
     const minDist = 5.0 * TILE_SIZE - 0.5;
     for (const res of this.map.resources) {
-      if (res.amount <= 0) continue;
+      if (res.kind !== 'berry' || res.amount <= 0) continue;
       if (Math.hypot(hqCx - res.x, hqCy - res.y) < minDist) {
         return true;
       }
@@ -9785,6 +10352,19 @@ export class GameSimulation {
       if (alertOnFail) this.pushAlert(owner, `Only 1 ${udef.name} allowed at a time!`);
       return false;
     }
+    if (udef.maxCount && udef.maxCount > 0) {
+      const activeCount =
+        this.units.filter((u) => u.owner === owner && u.hp > 0 && u.defId === unitDefId).length +
+        this.buildings.reduce(
+          (sum, b) =>
+            b.owner !== owner ? sum : sum + b.queue.filter((q) => q.kind === 'unit' && q.defId === unitDefId).length,
+          0
+        );
+      if (activeCount >= udef.maxCount) {
+        if (alertOnFail) this.pushAlert(owner, `Only ${udef.maxCount} ${udef.name}s allowed at a time!`);
+        return false;
+      }
+    }
     if (udef.requiredBuilding && !this.hasCompletedBuilding(owner, udef.requiredBuilding)) {
       if (alertOnFail) this.pushAlert(owner, `Needs ${BUILDING_DEFS[udef.requiredBuilding]?.name ?? udef.requiredBuilding}`);
       return false;
@@ -9814,6 +10394,7 @@ export class GameSimulation {
     const udef = UPGRADE_DEFS[upgradeId];
     const p = this.getPlayer(owner);
     if (!udef || !p || !building.isComplete || building.upgradeQueue.length >= 3) return false;
+
     const currentLvl = p.upgrades[upgradeId] ?? 0;
     let queuedHere = 0;
     let queuedElsewhere = 0;
@@ -10285,6 +10866,61 @@ export class GameSimulation {
           reveal(b.x, b.y, sight);
         }
       }
+      if (this.humanSlots.has(slot)) {
+        this.syncSeenEnemyBuildings(slot, fog);
+      }
+    }
+  }
+
+  private getOrCreateSeenEnemyBuildings(slot: PlayerSlot): Map<number, Building> {
+    let map = this.seenEnemyBuildings.get(slot);
+    if (!map) {
+      map = new Map<number, Building>();
+      this.seenEnemyBuildings.set(slot, map);
+    }
+    return map;
+  }
+
+  private isBuildingVisibleInFog(b: Building, fog: Uint8Array): boolean {
+    const bdef = BUILDING_DEFS[b.defId];
+    const w = bdef?.tileWidth ?? 1;
+    const h = bdef?.tileHeight ?? 1;
+    const tiles = this.mapTiles;
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const tx = b.tx + dx;
+        const ty = b.ty + dy;
+        if (tx >= 0 && ty >= 0 && tx < tiles && ty < tiles && fog[ty * tiles + tx] === 2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private syncSeenEnemyBuildings(slot: PlayerSlot, fog: Uint8Array): void {
+    const seen = this.getOrCreateSeenEnemyBuildings(slot);
+    const liveIds = new Set<number>();
+    for (const b of this.buildings) {
+      if (b.hp <= 0 || this.areAllies(slot, b.owner)) continue;
+      liveIds.add(b.id);
+      if (this.isBuildingVisibleInFog(b, fog)) {
+        seen.set(b.id, {
+          ...b,
+          attackTimer: 0,
+          attackAnimTimer: 0,
+          garrisonUnitId: null,
+          focusTargetId: null,
+          workerCount: undefined,
+          queue: [],
+          upgradeQueue: [],
+        });
+      }
+    }
+    for (const [id, snap] of seen.entries()) {
+      if (!liveIds.has(id) && this.isBuildingVisibleInFog(snap, fog)) {
+        seen.delete(id);
+      }
     }
   }
 
@@ -10455,7 +11091,9 @@ export class GameSimulation {
     groundTargeted = false
   ) {
     const speed =
-      style === 'spine' || style === 'web' || style === 'quill'
+      style === 'blood'
+        ? 310
+        : style === 'spine' || style === 'web' || style === 'quill'
         ? 435
         : style === 'seed'
         ? 405
@@ -10501,7 +11139,14 @@ export class GameSimulation {
       groundTargeted: groundTargeted || undefined,
       allowSelfTarget: allowSelfTarget || undefined,
       startLift: startLift > 0 ? startLift : undefined,
-      flightTime: style === 'orb' ? 0.85 : style === 'boulder' ? 1.15 : undefined,
+      flightTime:
+        style === 'orb'
+          ? 0.85
+          : style === 'boulder'
+          ? 1.15
+          : style === 'dung'
+          ? Math.max(0.55, Math.hypot(tx - x, ty - y) / speed)
+          : undefined,
       progress: 0,
     });
   }
@@ -10587,7 +11232,7 @@ export class GameSimulation {
     let best: ResourceNode | null = null;
     let bestScore = Infinity;
     for (const r of this.map.resources) {
-      if (r.amount <= 0) continue;
+      if (r.kind !== 'berry' || r.amount <= 0) continue;
       const dHq = this.closestPointOnBuilding(hq, r.x, r.y).dist;
       if (dHq > maxDist) continue;
       const maxW = r.maxWorkers ?? BERRY_MAX_WORKERS;
@@ -10612,7 +11257,7 @@ export class GameSimulation {
     let best: ResourceNode | null = null;
     let bestScore = Infinity;
     for (const r of this.map.resources) {
-      if (r.amount <= 0) continue;
+      if (r.kind !== 'berry' || r.amount <= 0) continue;
       const maxW = r.maxWorkers ?? BERRY_MAX_WORKERS;
       const wCount = this.getResourceWorkerCount(r.id, excludeUnitId);
       if (wCount >= maxW) continue;
@@ -10972,7 +11617,7 @@ export class GameSimulation {
       }
     }
 
-    if (!workersOnly && (!enforceMeleeElevation || !sourcePerched)) {
+    if (!best && !workersOnly && (!enforceMeleeElevation || !sourcePerched)) {
       for (const b of this.buildings) {
         if (this.areAllies(b.owner, owner)) continue;
         const edge = this.closestPointOnBuilding(b, x, y);
